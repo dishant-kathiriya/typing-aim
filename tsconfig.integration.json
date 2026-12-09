@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "outDir": "dist-test",
+    "rootDir": ".",
+    "sourceMap": true,
+    "lib": ["ES2022"],
+    "types": ["node", "mocha", "vscode"]
+  },
+  "include": [
+    "src/extension/**/*",
+    "src/shared/**/*",
+    "tests/integration/**/*"
+  ]
+}

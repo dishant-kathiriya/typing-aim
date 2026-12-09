@@ -1,0 +1,94 @@
+{
+  "name": "typing-aim",
+  "displayName": "Typing Aim",
+  "description": "An offline-first indie arcade typing defense game inside VS Code. Sharpen typing speed, accuracy, and reaction time with zero editor interference.",
+  "version": "1.0.0",
+  "publisher": "your-publisher-id",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Education"
+  ],
+  "keywords": [
+    "typing",
+    "game",
+    "arcade",
+    "wpm",
+    "offline"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "typingAim.openArena",
+        "title": "Typing Aim: Open Arena"
+      },
+      {
+        "command": "typingAim.quickPlay",
+        "title": "Typing Aim: Quick Play"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "typing-aim",
+          "title": "Typing Aim",
+          "icon": "assets/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "typing-aim": [
+        {
+          "id": "typingAim.launcher",
+          "name": "Typing Arena",
+          "icon": "assets/icon.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "typingAim.launcher",
+        "contents": "Defend the sector and sharpen your typing speed.\n[Open Typing Aim](command:typingAim.openArena)\n[Quick Play (90s)](command:typingAim.quickPlay)"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "build:prod": "node esbuild.config.mjs --production",
+    "watch": "node esbuild.config.mjs --watch",
+    "typecheck": "tsc -p tsconfig.extension.json --noEmit && tsc -p tsconfig.webview.json --noEmit",
+    "compile:integration": "tsc -p tsconfig.integration.json",
+    "test:unit": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:integration": "npm run build:prod && npm run compile:integration && node dist-test/tests/integration/runTest.js",
+    "test:watch": "vitest",
+    "package:vsix": "vsce package --allow-missing-repository"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vitest/coverage-v8": "3.2.7",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.7.1",
+    "esbuild": "^0.24.0",
+    "mocha": "^11.7.5",
+    "rollup": "npm:@rollup/wasm-node@4.70.2",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  },
+  "overrides": {
+    "rollup": "$rollup"
+  }
+}

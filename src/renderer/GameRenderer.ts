@@ -1,0 +1,70 @@
+import { ENGINE_CONSTANTS } from '../engine/constants';
+import { BackgroundRenderer } from './BackgroundRenderer';
+import { EffectsManager } from './EffectsManager';
+import { LaserRenderer } from './LaserRenderer';
+import { ParticleRenderer } from './ParticleRenderer';
+import { ShieldRenderer } from './ShieldRenderer';
+import { TargetRenderer } from './TargetRenderer';
+import type { RenderFrameState } from './types';
+
+export class GameRenderer {
+  private readonly background = new BackgroundRenderer();
+  private readonly shield = new ShieldRenderer();
+  private readonly targets = new TargetRenderer();
+  private readonly lasers = new LaserRenderer();
+  private readonly particles = new ParticleRenderer();
+
+  public updateBackground(dt: number, reducedMotion: boolean): void {
+    this.background.update(dt, reducedMotion);
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    canvasWidthPx: number,
+    canvasHeightPx: number,
+    frameState: RenderFrameState,
+    effects: EffectsManager,
+    reducedMotion: boolean
+  ): void {
+    if (canvasWidthPx <= 0 || canvasHeightPx <= 0) {
+      return;
+    }
+
+    const scaleX = canvasWidthPx / ENGINE_CONSTANTS.ARENA_WIDTH;
+    const scaleY = canvasHeightPx / ENGINE_CONSTANTS.ARENA_HEIGHT;
+
+    ctx.save();
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+
+    // Subtle screen shake in logical coordinates
+    if (frameState.shakeOffsetX !== 0 || frameState.shakeOffsetY !== 0) {
+      ctx.translate(frameState.shakeOffsetX, frameState.shakeOffsetY);
+    }
+
+    this.background.render(ctx, reducedMotion);
+    this.shield.render(
+      ctx,
+      frameState.shield,
+      frameState.maxShield,
+      frameState.shieldWarningTimer,
+      frameState.turretAngleRad
+    );
+    this.lasers.render(ctx, effects.getLasers());
+    this.targets.render(
+      ctx,
+      frameState.targets,
+      frameState.lockedTargetId,
+      frameState.mistakeTargetId,
+      frameState.mistakeFlashTimer
+    );
+    this.particles.renderParticles(ctx, effects.getParticles());
+    this.particles.renderFloatingTexts(ctx, effects.getFloatingTexts());
+    this.particles.renderCelebrationBanner(
+      ctx,
+      frameState.celebrationBanner,
+      frameState.celebrationTimer
+    );
+
+    ctx.restore();
+  }
+}
