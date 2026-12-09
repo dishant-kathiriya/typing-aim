@@ -5,7 +5,7 @@ import type { StorageService } from '../../../src/extension/storage/StorageServi
 
 suite('Typing Aim VS Code Integration Suite', () => {
   test('Extension activates, registers commands, opens Webview, and persists to real globalState', async () => {
-    const ext = vscode.extensions.getExtension('your-publisher-id.typing-aim');
+    const ext = vscode.extensions.getExtension('dishant-kathiriya.typing-aim');
     assert.ok(ext, 'Extension should be discoverable in Extension Development Host');
 
     const api = (await ext.activate()) as { storage: StorageService };
