@@ -1,15 +1,18 @@
 import { useEffect, useReducer } from 'react';
 import {
   DEFAULT_USER_SETTINGS,
+  type GameId,
   type ResetScope,
   type SessionResult,
   type UserSettings,
 } from '../shared/types';
 import { vscodeBridge } from './bridge/vscodeApi';
-import { ArenaCanvas } from './components/ArenaCanvas';
+import { GameCanvasHost } from './components/GameCanvasHost';
 import { useSoundManager } from './hooks/useSoundManager';
+import { GameConfigPage } from './pages/GameConfigPage';
 import { GameSelectionPage } from './pages/GameSelectionPage';
 import { HomePage } from './pages/HomePage';
+import { ProgressPage } from './pages/ProgressPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import {
@@ -37,8 +40,9 @@ export function App() {
         });
       } else if (message.type === 'START_MODE') {
         dispatch({
-          type: 'START_GAME',
-          config: { mode: message.payload.mode, durationSec: 90, targetWave: 5 },
+          type: 'START_MODE',
+          mode: message.payload.mode,
+          gameId: message.payload.gameId,
         });
       }
     });
@@ -53,15 +57,22 @@ export function App() {
     dispatch({ type: 'START_GAME', config });
   };
 
+  const handleConfigureGame = (gameId: GameId) => {
+    soundManager.playButton();
+    dispatch({ type: 'SELECT_GAME', gameId, openConfig: true });
+  };
+
   const handleSessionEnd = (result: SessionResult) => {
-    const withId: SessionResult = {
+    const withMeta: SessionResult = {
       ...result,
+      gameId: result.gameId ?? state.selectedGameId,
+      contentCategory: result.contentCategory ?? state.selectedContentCategory,
       sessionId:
         result.sessionId ??
         `${result.timestamp}-${result.mode}-${Math.random().toString(36).slice(2, 8)}`,
     };
-    dispatch({ type: 'COMPLETE_SESSION', result: withId });
-    vscodeBridge.postMessage({ type: 'SAVE_SESSION', payload: withId });
+    dispatch({ type: 'COMPLETE_SESSION', result: withMeta });
+    vscodeBridge.postMessage({ type: 'SAVE_SESSION', payload: withMeta });
   };
 
   const handleUpdateSettings = (next: UserSettings) => {
@@ -88,13 +99,26 @@ export function App() {
     vscodeBridge.postMessage({ type: 'RESET_RECORDS', payload: { scope } });
   };
 
-  const bestScore =
-    state.runConfig.mode === 'ENDLESS' || state.runConfig.mode === 'WAVE_CHALLENGE'
+  const activeGameId = state.runConfig.gameId ?? state.selectedGameId;
+  const gameBestScore = state.records.byGame?.[activeGameId]?.bestScore ?? 0;
+  const modeBestScore =
+    state.runConfig.mode === 'ENDLESS' ||
+    state.runConfig.mode === 'WAVE_CHALLENGE' ||
+    state.runConfig.mode === 'NEVER_STOP'
       ? state.records.endless.bestScore
       : state.records.quickPlay.bestScore;
+  const personalBestScore = Math.max(gameBestScore, modeBestScore);
+
+  const shellClassName = [
+    'app-shell',
+    `theme-${state.settings.theme}`,
+    state.settings.reducedMotion ? 'reduced-motion' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className={`app-shell theme-${state.settings.theme}`}>
+    <div className={shellClassName}>
       {state.page === 'HOME' && (
         <HomePage
           connected={state.connected}
@@ -102,13 +126,26 @@ export function App() {
           settings={state.settings}
           records={state.records}
           recentSessions={state.recentSessions}
+          selectedGameId={state.selectedGameId}
+          selectedContentCategory={state.selectedContentCategory}
           onPlayNow={() =>
-            handleStartGame({ mode: 'QUICK_PLAY', durationSec: 90, targetWave: 5 })
+            handleStartGame({
+              gameId: state.selectedGameId,
+              mode: 'QUICK_PLAY',
+              contentCategory: state.selectedContentCategory,
+              durationSec: 90,
+              targetWave: 5,
+            })
           }
           onStartMode={handleStartGame}
+          onConfigureGame={handleConfigureGame}
           onOpenSelect={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'SELECT' });
+          }}
+          onOpenProgress={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'PROGRESS' });
           }}
           onOpenSettings={() => {
             soundManager.playButton();
@@ -119,9 +156,18 @@ export function App() {
 
       {state.page === 'SELECT' && (
         <GameSelectionPage
-          settings={state.settings}
-          initialConfig={state.runConfig}
-          onStart={handleStartGame}
+          selectedGameId={state.selectedGameId}
+          records={state.records}
+          onSelectAndConfigure={handleConfigureGame}
+          onQuickPlayGame={(gameId) =>
+            handleStartGame({
+              gameId,
+              mode: 'QUICK_PLAY',
+              contentCategory: state.selectedContentCategory,
+              durationSec: 90,
+              targetWave: 5,
+            })
+          }
           onBack={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });
@@ -129,18 +175,44 @@ export function App() {
         />
       )}
 
-      {state.page === 'ARENA' && (
-        <ArenaCanvas
+      {state.page === 'CONFIG' && (
+        <GameConfigPage
+          gameId={state.selectedGameId}
+          initialMode={state.selectedMode}
+          initialCategory={state.selectedContentCategory}
+          initialTrackId={state.selectedTrackId}
+          initialEnvironmentId={state.selectedEnvironmentId}
+          initialConfig={state.runConfig}
+          settings={state.settings}
+          onLaunch={handleStartGame}
+          onBackToSelect={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'SELECT' });
+          }}
+          onBackHome={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'HOME' });
+          }}
+        />
+      )}
+
+      {state.page === 'PLAY' && (
+        <GameCanvasHost
+          gameId={activeGameId}
           mode={state.runConfig.mode}
+          contentCategory={state.runConfig.contentCategory ?? state.selectedContentCategory}
           durationSec={state.runConfig.durationSec}
           targetWave={state.runConfig.targetWave}
-          difficulty={state.settings.difficulty}
+          trackId={state.runConfig.trackId ?? state.selectedTrackId}
+          environmentId={state.runConfig.environmentId ?? state.selectedEnvironmentId}
+          difficulty={state.runConfig.difficulty ?? state.settings.difficulty}
           wordPack={state.settings.wordPack}
           visualEffects={state.settings.visualEffects}
           screenShake={state.settings.screenShake}
           reducedMotion={state.settings.reducedMotion}
           keyboardVisualization={state.settings.keyboardVisualization}
-          personalBestScore={bestScore}
+          autoPauseOnBlur={state.settings.autoPauseOnBlur}
+          personalBestScore={personalBestScore}
           hostVisible={state.hostVisible}
           soundManager={soundManager}
           onExit={() => dispatch({ type: 'NAVIGATE', page: 'HOME' })}
@@ -153,8 +225,27 @@ export function App() {
           result={state.lastResult}
           newRecords={state.newRecordFlags}
           xpReward={state.lastXpReward}
+          newAchievements={state.newAchievements}
           onPlayAgain={() => handleStartGame(state.runConfig)}
+          onChangeConfig={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'CONFIG' });
+          }}
           onReturnHome={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'HOME' });
+          }}
+        />
+      )}
+
+      {state.page === 'PROGRESS' && (
+        <ProgressPage
+          profile={state.profile}
+          records={state.records}
+          recentSessions={state.recentSessions}
+          achievements={state.achievements}
+          contentMastery={state.contentMastery}
+          onBack={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });
           }}

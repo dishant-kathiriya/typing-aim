@@ -6,6 +6,9 @@ import {
   type WebviewToExtensionMessage,
 } from '../shared/protocol';
 import type {
+  AchievementUnlock,
+  ContentCategory,
+  ContentMasteryRecord,
   GameMode,
   PersonalRecords,
   PlayerProfile,
@@ -19,6 +22,8 @@ export interface PanelHostDelegate {
     settings: UserSettings;
     records: PersonalRecords;
     recentSessions: SessionSummary[];
+    achievements?: AchievementUnlock[];
+    contentMastery?: Record<ContentCategory, ContentMasteryRecord>;
   };
   onMessage(
     message: WebviewToExtensionMessage,
@@ -81,6 +86,8 @@ export class TypingAimPanel {
               settings: data.settings,
               records: data.records,
               recentSessions: data.recentSessions,
+              achievements: data.achievements,
+              contentMastery: data.contentMastery,
             },
           });
           this.pendingInitialMode = undefined;

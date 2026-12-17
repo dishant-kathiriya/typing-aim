@@ -1,4 +1,11 @@
-import type { PersonalRecords, PlayerProfile, SessionSummary } from '../../shared/types';
+import { GAME_METADATA_CATALOG } from '../../engine/registry/GameRegistry';
+import {
+  ALL_GAME_IDS,
+  type PersonalRecords,
+  type PlayerProfile,
+  type SessionSummary,
+} from '../../shared/types';
+import { CONTENT_CATEGORY_META } from '../contentCatalog';
 
 export interface PlayerStatsProps {
   profile: PlayerProfile;
@@ -7,12 +14,23 @@ export interface PlayerStatsProps {
 }
 
 export function PlayerStats({ profile, records, recentSessions }: PlayerStatsProps) {
-  const bestScore = Math.max(records.quickPlay.bestScore, records.endless.bestScore);
-  const bestWpm = Math.max(records.quickPlay.bestNetWpm, records.endless.bestNetWpm);
-  const bestAccuracy = Math.max(records.quickPlay.bestAccuracy, records.endless.bestAccuracy);
-  const longestSurvival = Math.max(
-    records.quickPlay.longestSurvivalSec,
-    records.endless.longestSurvivalSec
+  let bestScore = Math.max(records.quickPlay.bestScore, records.endless.bestScore);
+  let bestWpm = Math.max(records.quickPlay.bestNetWpm, records.endless.bestNetWpm);
+  let bestAccuracy = Math.max(records.quickPlay.bestAccuracy, records.endless.bestAccuracy);
+  let totalPrompts = 0;
+
+  for (const gameId of ALL_GAME_IDS) {
+    const gr = records.byGame?.[gameId];
+    if (gr) {
+      bestScore = Math.max(bestScore, gr.bestScore);
+      bestWpm = Math.max(bestWpm, gr.bestNetWpm);
+      bestAccuracy = Math.max(bestAccuracy, gr.bestAccuracy);
+      totalPrompts += gr.totalPromptsCompleted;
+    }
+  }
+  totalPrompts = Math.max(
+    totalPrompts,
+    records.quickPlay.totalWordsDestroyed + records.endless.totalWordsDestroyed
   );
 
   return (
@@ -47,25 +65,35 @@ export function PlayerStats({ profile, records, recentSessions }: PlayerStatsPro
           <span className="hud-value hud-purple">{bestAccuracy}%</span>
         </div>
         <div className="mini-stat-box">
-          <span className="hud-label">LONGEST RUN</span>
-          <span className="hud-value hud-orange">{Math.round(longestSurvival)}s</span>
+          <span className="hud-label">PROMPTS CLEARED</span>
+          <span className="hud-value hud-orange">{totalPrompts}</span>
         </div>
       </div>
 
       <div className="recent-sessions">
-        <h4 className="hud-label">RECENT SESSIONS</h4>
+        <h4 className="hud-label">RECENT SESSIONS (ALL GAMES)</h4>
         {recentSessions.length === 0 ? (
           <p className="recent-empty">No missions logged yet. Launch a run to set a record!</p>
         ) : (
           <ul className="recent-list">
-            {recentSessions.slice(0, 5).map((s) => (
-              <li key={s.id} className="recent-item">
-                <span className="recent-mode">{s.mode.replace('_', ' ')}</span>
-                <span className="recent-score">{s.score} pts</span>
-                <span className="recent-wpm">{s.netWpm} WPM</span>
-                <span className="recent-acc">{s.accuracy}%</span>
-              </li>
-            ))}
+            {recentSessions.slice(0, 5).map((s) => {
+              const gameMeta = s.gameId ? GAME_METADATA_CATALOG[s.gameId] : null;
+              const catMeta = s.contentCategory ? CONTENT_CATEGORY_META[s.contentCategory] : null;
+              return (
+                <li key={s.id} className="recent-item">
+                  <div className="recent-item-main">
+                    <span className="recent-game">{gameMeta?.title ?? 'Typing Arena'}</span>
+                    <span className="recent-mode">
+                      {s.mode.replace('_', ' ')}
+                      {catMeta ? ` · ${catMeta.shortLabel}` : ''}
+                    </span>
+                  </div>
+                  <span className="recent-score">{s.score} pts</span>
+                  <span className="recent-wpm">{s.netWpm} WPM</span>
+                  <span className="recent-acc">{s.accuracy}%</span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

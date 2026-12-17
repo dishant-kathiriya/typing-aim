@@ -1,0 +1,26 @@
+{
+  "category": "mixed",
+  "version": 1,
+  "items": [
+    { "id": "mx-001", "text": "focus", "kind": "WORD", "difficultyWeight": 1, "tags": ["general", "short"] },
+    { "id": "mx-002", "text": "vector", "kind": "WORD", "difficultyWeight": 1, "tags": ["general", "math"] },
+    { "id": "mx-003", "text": "roadmap", "kind": "WORD", "difficultyWeight": 2, "tags": ["professional", "planning"] },
+    { "id": "mx-004", "text": "protocol", "kind": "WORD", "difficultyWeight": 2, "tags": ["programming", "network"] },
+    { "id": "mx-005", "text": "deliverable", "kind": "WORD", "difficultyWeight": 3, "tags": ["professional", "project"] },
+    { "id": "mx-006", "text": "telemetry", "kind": "WORD", "difficultyWeight": 3, "tags": ["programming", "observability"] },
+    { "id": "mx-007", "text": "steady cadence", "kind": "PHRASE", "difficultyWeight": 2, "tags": ["general", "phrase"] },
+    { "id": "mx-008", "text": "ready for review", "kind": "PHRASE", "difficultyWeight": 2, "tags": ["office", "phrase"] },
+    { "id": "mx-009", "text": "schema migration", "kind": "PHRASE", "difficultyWeight": 3, "tags": ["programming", "phrase"] },
+    { "id": "mx-010", "text": "executive brief", "kind": "PHRASE", "difficultyWeight": 2, "tags": ["business", "phrase"] },
+    { "id": "mx-011", "text": "Precision beats raw speed in every round.", "kind": "SENTENCE", "difficultyWeight": 2, "tags": ["general", "sentence"] },
+    { "id": "mx-012", "text": "Please share the updated timeline before noon.", "kind": "SENTENCE", "difficultyWeight": 2, "tags": ["office", "sentence"] },
+    { "id": "mx-013", "text": "We validated the rollout with automated smoke tests.", "kind": "SENTENCE", "difficultyWeight": 3, "tags": ["professional", "sentence"] },
+    { "id": "mx-014", "text": "I reduced tail latency by batching database writes.", "kind": "SENTENCE", "difficultyWeight": 3, "tags": ["interview", "sentence"] },
+    { "id": "mx-015", "text": "Our quarterly review highlighted strong retention.", "kind": "SENTENCE", "difficultyWeight": 3, "tags": ["business", "sentence"] },
+    { "id": "mx-016", "text": "const total = items.reduce((a, b) => a + b, 0);", "kind": "CODE", "difficultyWeight": 3, "tags": ["programming", "javascript"] },
+    { "id": "mx-017", "text": "if (cache.has(key)) return cache.get(key);", "kind": "CODE", "difficultyWeight": 3, "tags": ["programming", "cache"] },
+    { "id": "mx-018", "text": "type Status = 'idle' | 'running' | 'done';", "kind": "CODE", "difficultyWeight": 3, "tags": ["programming", "typescript"] },
+    { "id": "mx-019", "text": "git checkout -b feat/content-engine", "kind": "CODE", "difficultyWeight": 2, "tags": ["programming", "git"] },
+    { "id": "mx-020", "text": "Small, consistent habits build lasting mastery.", "kind": "SENTENCE", "difficultyWeight": 2, "tags": ["general", "sentence"] }
+  ]
+}

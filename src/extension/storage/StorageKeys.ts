@@ -1,12 +1,13 @@
 export const STORAGE_KEYS = {
+  ROOT_V3: 'typingAim.storage.v3',
   ROOT_V2: 'typingAim.storage.v2',
   LEGACY_V1: 'typingAim.storage.v1',
 } as const;
 
-export const STORAGE_SCHEMA_VERSION = 2;
+export const STORAGE_SCHEMA_VERSION = 3;
 
 export const STORAGE_LIMITS = {
-  MAX_SESSION_HISTORY: 25,
+  MAX_SESSION_HISTORY: 50,
   MAX_REWARDED_IDS: 100,
 } as const;
 

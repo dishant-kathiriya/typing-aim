@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { AchievementEngine } from '../../src/engine/achievements/AchievementEngine';
+import { ContentEngine } from '../../src/engine/content/ContentEngine';
 import { GameEngine } from '../../src/engine/core/GameEngine';
-import { DEFAULT_USER_SETTINGS, type SessionResult } from '../../src/shared/types';
+import { GAME_METADATA_CATALOG } from '../../src/engine/registry/GameRegistry';
+import {
+  ALL_CONTENT_CATEGORIES,
+  ALL_GAME_IDS,
+  DEFAULT_USER_SETTINGS,
+  type SessionResult,
+} from '../../src/shared/types';
 import { SoundManager } from '../../src/webview/audio/SoundManager';
+import { CONTENT_CATEGORY_META } from '../../src/webview/contentCatalog';
+import { createWebviewGameRegistry } from '../../src/webview/gameRegistry';
 import { appReducer, createInitialAppState } from '../../src/webview/stores/appReducer';
 
 function createMockAudioContext() {
@@ -54,23 +64,41 @@ function createMockAudioContext() {
   };
 }
 
-describe('appReducer navigation, mode selection, results, and settings', () => {
-  it('handles full flow: HOME -> SELECT -> ARENA -> RESULTS -> Play Again -> HOME', () => {
+describe('appReducer navigation, 5-game selection, 9-category content, results, and settings', () => {
+  it('handles full flow across all 7 screens: HOME -> SELECT -> CONFIG -> PLAY -> RESULTS -> PROGRESS -> SETTINGS', () => {
     let state = createInitialAppState();
     expect(state.page).toBe('HOME');
+    expect(state.selectedGameId).toBe('typing-arena');
+    expect(state.selectedContentCategory).toBe('mixed');
 
     state = appReducer(state, { type: 'NAVIGATE', page: 'SELECT' });
     expect(state.page).toBe('SELECT');
 
+    state = appReducer(state, { type: 'SELECT_GAME', gameId: 'typing-racer', openConfig: true });
+    expect(state.page).toBe('CONFIG');
+    expect(state.selectedGameId).toBe('typing-racer');
+
     state = appReducer(state, {
       type: 'START_GAME',
-      config: { mode: 'TIME_ATTACK', durationSec: 30, targetWave: 5 },
+      config: {
+        gameId: 'typing-racer',
+        mode: 'TIME_ATTACK',
+        contentCategory: 'prog-syntax',
+        trackId: 'alpine-circuit',
+        durationSec: 30,
+        targetWave: 5,
+      },
     });
-    expect(state.page).toBe('ARENA');
+    expect(state.page).toBe('PLAY');
+    expect(state.runConfig.gameId).toBe('typing-racer');
     expect(state.runConfig.mode).toBe('TIME_ATTACK');
+    expect(state.runConfig.contentCategory).toBe('prog-syntax');
+    expect(state.runConfig.trackId).toBe('alpine-circuit');
     expect(state.runConfig.durationSec).toBe(30);
 
     const result: SessionResult = {
+      gameId: 'typing-racer',
+      contentCategory: 'prog-syntax',
       mode: 'TIME_ATTACK',
       outcome: 'COMPLETED',
       score: 950,
@@ -85,25 +113,97 @@ describe('appReducer navigation, mode selection, results, and settings', () => {
       avgReactionMs: 320,
       durationSec: 30,
       timestamp: 1000,
+      gameMetrics: {
+        topSpeedKmh: 280,
+        raceRank: 1,
+      },
     };
 
     state = appReducer(state, { type: 'COMPLETE_SESSION', result });
     expect(state.page).toBe('RESULTS');
     expect(state.lastResult?.score).toBe(950);
+    expect(state.lastResult?.gameId).toBe('typing-racer');
     expect(state.newRecordFlags.score).toBe(true);
     expect(state.records.quickPlay.bestScore).toBe(950);
+    expect(state.records.byGame['typing-racer'].bestScore).toBe(950);
+    expect(state.records.byGame['typing-racer'].bestTopSpeedKmh).toBe(280);
+    expect(state.contentMastery['prog-syntax'].promptsCompleted).toBe(18);
+    expect(state.newAchievements.some((a) => a.id === 'first-launch')).toBe(true);
+    expect(state.newAchievements.some((a) => a.id === 'racer-debut')).toBe(true);
     expect(state.recentSessions.length).toBe(1);
 
-    // Play Again re-enters ARENA with same runConfig
+    // Play Again re-enters PLAY with same runConfig
     state = appReducer(state, { type: 'START_GAME', config: state.runConfig });
-    expect(state.page).toBe('ARENA');
+    expect(state.page).toBe('PLAY');
+
+    // Progress & Settings screens
+    state = appReducer(state, { type: 'NAVIGATE', page: 'PROGRESS' });
+    expect(state.page).toBe('PROGRESS');
+
+    state = appReducer(state, { type: 'NAVIGATE', page: 'SETTINGS' });
+    expect(state.page).toBe('SETTINGS');
+
+    // Legacy 'ARENA' alias resolves to 'PLAY'
+    state = appReducer(state, { type: 'NAVIGATE', page: 'ARENA' });
+    expect(state.page).toBe('PLAY');
 
     // Return Home
     state = appReducer(state, { type: 'NAVIGATE', page: 'HOME' });
     expect(state.page).toBe('HOME');
   });
 
-  it('persists and resets settings within app session and handles visibility', () => {
+  it('supports START_MODE quickPlay launch and all 5 games & 9 content categories', () => {
+    let state = createInitialAppState();
+    state = appReducer(state, {
+      type: 'START_MODE',
+      mode: 'QUICK_PLAY',
+      gameId: 'deep-dive',
+    });
+    expect(state.page).toBe('PLAY');
+    expect(state.selectedGameId).toBe('deep-dive');
+    expect(state.runConfig.gameId).toBe('deep-dive');
+    expect(state.runConfig.mode).toBe('QUICK_PLAY');
+
+    // Unsupported mode for typing-racer (NEVER_STOP) falls back to game's defaultMode
+    state = appReducer(state, {
+      type: 'START_MODE',
+      mode: 'NEVER_STOP',
+      gameId: 'typing-racer',
+    });
+    expect(state.runConfig.gameId).toBe('typing-racer');
+    expect(state.runConfig.mode).toBe('QUICK_PLAY');
+
+    // Registry registers all 5 controllers and renderers
+    const registry = createWebviewGameRegistry();
+    for (const gameId of ALL_GAME_IDS) {
+      expect(registry.hasController(gameId)).toBe(true);
+      expect(registry.hasRenderer(gameId)).toBe(true);
+      expect(GAME_METADATA_CATALOG[gameId].supportedModes.length).toBeGreaterThan(0);
+    }
+
+    // All 9 content categories have metadata and valid sample prompts
+    const contentEngine = new ContentEngine({ includeLegacyWords: false });
+    for (const cat of ALL_CONTENT_CATEGORIES) {
+      expect(CONTENT_CATEGORY_META[cat].label.length).toBeGreaterThan(0);
+      const sample = contentEngine.pickPrompt(
+        {
+          category: cat,
+          preferredKind: 'ANY',
+          minLength: 2,
+          maxLength: 72,
+          allowPunctuation: true,
+          difficulty: 'NORMAL',
+        },
+        { next: () => 0.25 }
+      );
+      expect(sample.text.length).toBeGreaterThan(0);
+    }
+
+    // Achievement definitions are available offline for ProgressPage & ResultsPage
+    expect(AchievementEngine.getAllDefinitions().length).toBeGreaterThan(10);
+  });
+
+  it('persists and resets v1 + v2 settings within app session and handles visibility', () => {
     let state = createInitialAppState();
     state = appReducer(state, {
       type: 'UPDATE_SETTINGS',
@@ -112,11 +212,21 @@ describe('appReducer navigation, mode selection, results, and settings', () => {
         soundEnabled: false,
         difficulty: 'HARD',
         theme: 'solar-flare',
+        defaultContentCategory: 'interview-sentences',
+        lastSelectedGame: 'cyber-runner',
+        autoPauseOnBlur: false,
+        showComboPopups: false,
       },
     });
     expect(state.settings.soundEnabled).toBe(false);
     expect(state.settings.difficulty).toBe('HARD');
     expect(state.settings.theme).toBe('solar-flare');
+    expect(state.settings.defaultContentCategory).toBe('interview-sentences');
+    expect(state.settings.lastSelectedGame).toBe('cyber-runner');
+    expect(state.settings.autoPauseOnBlur).toBe(false);
+    expect(state.settings.showComboPopups).toBe(false);
+    expect(state.selectedContentCategory).toBe('interview-sentences');
+    expect(state.selectedGameId).toBe('cyber-runner');
 
     state = appReducer(state, { type: 'RESET_SETTINGS' });
     expect(state.settings).toEqual(DEFAULT_USER_SETTINGS);

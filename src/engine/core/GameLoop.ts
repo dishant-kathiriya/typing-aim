@@ -66,6 +66,7 @@ export class GameLoop {
       return;
     }
     this.handle = this.scheduler.requestFrame(() => {
+      this.handle = null;
       if (!this.running) {
         return;
       }

@@ -1,18 +1,25 @@
-import type {
-  NewRecordFlags,
-  ResetScope,
-  SessionResult,
-  SessionSummary,
-  UserSettings,
-  XpRewardSummary,
+import { AchievementEngine } from '../../engine/achievements/AchievementEngine';
+import {
+  contentCategoryToWordPack,
+  wordPackToContentCategory,
+  type AchievementUnlock,
+  type ContentCategory,
+  type GameId,
+  type NewRecordFlags,
+  type ResetScope,
+  type SessionResult,
+  type SessionSummary,
+  type UserSettings,
+  type XpRewardSummary,
 } from '../../shared/types';
 import { STORAGE_KEYS, STORAGE_LIMITS, XP_CONFIG } from './StorageKeys';
-import { migrateStorage } from './StorageMigration';
+import { migrateStorage, sanitizeSettings } from './StorageMigration';
 import {
   createDefaultProfile,
   createDefaultRecords,
   createDefaultStorageData,
-  type StorageDataV2,
+  createEmptyContentMastery,
+  type StorageDataV3,
 } from './StorageSchema';
 
 export interface MementoLike {
@@ -60,11 +67,19 @@ export function calculateLevelFromXp(xp: number): number {
   return level;
 }
 
+function isPlainObj(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasRecoverableCore(raw: unknown): boolean {
+  return isPlainObj(raw) && (isPlainObj(raw.profile) || isPlainObj(raw.records));
+}
+
 export class StorageService {
   private readonly memento: MementoLike;
   private readonly clock: StorageClock;
   private readonly historyLimit: number;
-  private cached: StorageDataV2 | null = null;
+  private cached: StorageDataV3 | null = null;
 
   constructor(
     memento: MementoLike,
@@ -76,30 +91,65 @@ export class StorageService {
     this.historyLimit = Math.max(1, historyLimit);
   }
 
-  public load(): StorageDataV2 {
+  public load(): StorageDataV3 {
     if (this.cached) {
       return this.cached;
     }
 
+    const rawV3 = this.memento.get<unknown>(STORAGE_KEYS.ROOT_V3);
     const rawV2 = this.memento.get<unknown>(STORAGE_KEYS.ROOT_V2);
-    const raw =
-      rawV2 !== undefined ? rawV2 : this.memento.get<unknown>(STORAGE_KEYS.LEGACY_V1);
+    const rawV1 = this.memento.get<unknown>(STORAGE_KEYS.LEGACY_V1);
+
+    let raw: unknown;
+    if (hasRecoverableCore(rawV3)) {
+      raw = rawV3;
+    } else if (hasRecoverableCore(rawV2)) {
+      raw = rawV2;
+    } else if (hasRecoverableCore(rawV1)) {
+      raw = rawV1;
+    } else {
+      raw = rawV3 ?? rawV2 ?? rawV1;
+    }
 
     this.cached = migrateStorage(raw, this.clock.now());
     return this.cached;
   }
 
-  public async saveSettings(settings: UserSettings): Promise<StorageDataV2> {
+  public async saveSettings(settings: UserSettings): Promise<StorageDataV3> {
     const data = this.load();
-    data.settings = { ...settings };
+    const prev = data.settings;
+    const rawIncoming = settings as unknown as Record<string, unknown>;
+    const hasIncomingCategory = rawIncoming.defaultContentCategory !== undefined;
+
+    const next = sanitizeSettings({
+      ...prev,
+      ...settings,
+      ...(hasIncomingCategory || settings.wordPack === prev.wordPack
+        ? {}
+        : { defaultContentCategory: wordPackToContentCategory(settings.wordPack) }),
+    });
+
+    if (hasIncomingCategory) {
+      if (next.defaultContentCategory !== prev.defaultContentCategory && next.wordPack === prev.wordPack) {
+        next.wordPack = contentCategoryToWordPack(next.defaultContentCategory);
+      } else if (
+        next.wordPack !== prev.wordPack &&
+        next.defaultContentCategory === prev.defaultContentCategory
+      ) {
+        next.defaultContentCategory = wordPackToContentCategory(next.wordPack);
+      }
+    }
+
+    data.settings = next;
     await this.persist(data);
     return data;
   }
 
   public async saveSession(result: SessionResult): Promise<{
-    data: StorageDataV2;
+    data: StorageDataV3;
     newRecords: NewRecordFlags;
     xpReward: XpRewardSummary;
+    newAchievements: AchievementUnlock[];
   }> {
     const data = this.load();
     const sessionId =
@@ -111,40 +161,110 @@ export class StorageService {
         data,
         newRecords: { score: false, netWpm: false, accuracy: false, longestCombo: false },
         xpReward: { xpAwarded: 0, leveledUp: false, newLevel: data.profile.level },
+        newAchievements: [],
       };
     }
 
-    const bucketKey =
-      result.mode === 'ENDLESS' ||
-      result.mode === 'WAVE_CHALLENGE' ||
-      result.mode === 'NEVER_STOP'
-        ? 'endless'
-        : 'quickPlay';
-    const prev = data.records[bucketKey];
+    const gameId: GameId = result.gameId ?? 'typing-arena';
+    const contentCategory: ContentCategory =
+      result.contentCategory ?? data.settings.defaultContentCategory ?? 'mixed';
 
+    const prevGame = data.records.byGame[gameId];
     const newRecords: NewRecordFlags = {
-      score: result.score > prev.bestScore,
-      netWpm: result.netWpm > prev.bestNetWpm,
-      accuracy: result.accuracy > prev.bestAccuracy && result.wordsDestroyed > 0,
-      longestCombo: result.maxCombo > prev.longestCombo,
+      score: result.score > prevGame.bestScore,
+      netWpm: result.netWpm > prevGame.bestNetWpm,
+      accuracy: result.accuracy > prevGame.bestAccuracy && result.wordsDestroyed > 0,
+      longestCombo: result.maxCombo > prevGame.longestCombo,
     };
 
-    data.records[bucketKey] = {
-      bestScore: Math.max(prev.bestScore, result.score),
-      bestNetWpm: Math.max(prev.bestNetWpm, result.netWpm),
-      bestNetCpm: Math.max(prev.bestNetCpm, result.netCpm),
-      bestAccuracy: Math.max(prev.bestAccuracy, result.accuracy),
-      longestCombo: Math.max(prev.longestCombo, result.maxCombo),
-      longestSurvivalSec: Math.max(prev.longestSurvivalSec, result.durationSec),
-      mostTargetsDestroyed: Math.max(prev.mostTargetsDestroyed, result.wordsDestroyed),
+    const updatedGame = {
+      bestScore: Math.max(prevGame.bestScore, result.score),
+      bestNetWpm: Math.max(prevGame.bestNetWpm, result.netWpm),
+      bestNetCpm: Math.max(prevGame.bestNetCpm, result.netCpm),
+      bestAccuracy:
+        result.wordsDestroyed > 0
+          ? Math.max(prevGame.bestAccuracy, result.accuracy)
+          : prevGame.bestAccuracy,
+      longestCombo: Math.max(prevGame.longestCombo, result.maxCombo),
+      longestSurvivalSec: Math.max(prevGame.longestSurvivalSec, result.durationSec),
+      mostPromptsCompleted: Math.max(prevGame.mostPromptsCompleted, result.wordsDestroyed),
       fastestReactionMs:
         result.avgReactionMs !== null
-          ? prev.fastestReactionMs === null
+          ? prevGame.fastestReactionMs === null
             ? result.avgReactionMs
-            : Math.min(prev.fastestReactionMs, result.avgReactionMs)
-          : prev.fastestReactionMs,
-      gamesPlayed: prev.gamesPlayed + 1,
-      totalWordsDestroyed: prev.totalWordsDestroyed + result.wordsDestroyed,
+            : Math.min(prevGame.fastestReactionMs, result.avgReactionMs)
+          : prevGame.fastestReactionMs,
+      gamesPlayed: prevGame.gamesPlayed + 1,
+      totalPromptsCompleted: prevGame.totalPromptsCompleted + result.wordsDestroyed,
+      ...(prevGame.bestDistanceMeters !== undefined || result.gameMetrics?.distanceMeters !== undefined
+        ? {
+            bestDistanceMeters: Math.max(
+              prevGame.bestDistanceMeters ?? 0,
+              result.gameMetrics?.distanceMeters ?? 0
+            ),
+          }
+        : {}),
+      ...(prevGame.bestDepthMeters !== undefined || result.gameMetrics?.maxDepthMeters !== undefined
+        ? {
+            bestDepthMeters: Math.max(
+              prevGame.bestDepthMeters ?? 0,
+              result.gameMetrics?.maxDepthMeters ?? 0
+            ),
+          }
+        : {}),
+      ...(prevGame.bestTopSpeedKmh !== undefined || result.gameMetrics?.topSpeedKmh !== undefined
+        ? {
+            bestTopSpeedKmh: Math.max(
+              prevGame.bestTopSpeedKmh ?? 0,
+              result.gameMetrics?.topSpeedKmh ?? 0
+            ),
+          }
+        : {}),
+    };
+    data.records.byGame[gameId] = updatedGame;
+
+    // Keep v1.0.0 legacy projections synchronized with typing-arena
+    if (gameId === 'typing-arena') {
+      const bucketKey =
+        result.mode === 'ENDLESS' ||
+        result.mode === 'WAVE_CHALLENGE' ||
+        result.mode === 'NEVER_STOP'
+          ? 'endless'
+          : 'quickPlay';
+      const prev = data.records[bucketKey];
+
+      data.records[bucketKey] = {
+        bestScore: Math.max(prev.bestScore, result.score),
+        bestNetWpm: Math.max(prev.bestNetWpm, result.netWpm),
+        bestNetCpm: Math.max(prev.bestNetCpm, result.netCpm),
+        bestAccuracy:
+          result.wordsDestroyed > 0
+            ? Math.max(prev.bestAccuracy, result.accuracy)
+            : prev.bestAccuracy,
+        longestCombo: Math.max(prev.longestCombo, result.maxCombo),
+        longestSurvivalSec: Math.max(prev.longestSurvivalSec, result.durationSec),
+        mostTargetsDestroyed: Math.max(prev.mostTargetsDestroyed, result.wordsDestroyed),
+        fastestReactionMs:
+          result.avgReactionMs !== null
+            ? prev.fastestReactionMs === null
+              ? result.avgReactionMs
+              : Math.min(prev.fastestReactionMs, result.avgReactionMs)
+            : prev.fastestReactionMs,
+        gamesPlayed: prev.gamesPlayed + 1,
+        totalWordsDestroyed: prev.totalWordsDestroyed + result.wordsDestroyed,
+      };
+    }
+
+    // Update content mastery stats
+    const prevMastery = data.contentMastery[contentCategory];
+    data.contentMastery[contentCategory] = {
+      promptsCompleted: prevMastery.promptsCompleted + result.wordsDestroyed,
+      bestWpm: Math.max(prevMastery.bestWpm, result.netWpm),
+      bestAccuracy:
+        result.wordsDestroyed > 0
+          ? Math.max(prevMastery.bestAccuracy, result.accuracy)
+          : prevMastery.bestAccuracy,
+      lastPracticedAt: result.timestamp || this.clock.now(),
     };
 
     // Update daily streak using local calendar date
@@ -159,7 +279,6 @@ export class StorageService {
       } else if (diff > 1) {
         data.profile.currentStreak = 1;
       }
-      // diff <= 0: same day (or clock skew) -> keep currentStreak unchanged
     }
     data.profile.longestStreak = Math.max(
       data.profile.longestStreak,
@@ -167,9 +286,8 @@ export class StorageService {
     );
     data.profile.lastPlayedLocalDate = todayStr;
     data.profile.totalGamesPlayed += 1;
-    data.profile.totalPlaytimeSec = Math.round(
-      (data.profile.totalPlaytimeSec + result.durationSec) * 10
-    ) / 10;
+    data.profile.totalPlaytimeSec =
+      Math.round((data.profile.totalPlaytimeSec + result.durationSec) * 10) / 10;
 
     // Calculate offline XP & level progression
     const wordXp = result.wordsDestroyed * XP_CONFIG.XP_PER_WORD;
@@ -188,6 +306,8 @@ export class StorageService {
     // Append bounded session history
     const summary: SessionSummary = {
       id: sessionId,
+      gameId,
+      contentCategory,
       mode: result.mode,
       outcome: result.outcome,
       durationSec: result.durationSec,
@@ -207,6 +327,16 @@ export class StorageService {
       STORAGE_LIMITS.MAX_REWARDED_IDS
     );
 
+    // Evaluate achievements
+    const newAchievements = AchievementEngine.evaluateSession(
+      data,
+      result,
+      result.timestamp || this.clock.now()
+    );
+    if (newAchievements.length > 0) {
+      data.achievements = [...data.achievements, ...newAchievements];
+    }
+
     await this.persist(data);
 
     return {
@@ -217,10 +347,11 @@ export class StorageService {
         leveledUp,
         newLevel: data.profile.level,
       },
+      newAchievements,
     };
   }
 
-  public async resetScope(scope: ResetScope): Promise<StorageDataV2> {
+  public async resetScope(scope: ResetScope): Promise<StorageDataV3> {
     const data = this.load();
     const nowMs = this.clock.now();
 
@@ -234,6 +365,8 @@ export class StorageService {
       case 'PROGRESSION':
         data.profile = createDefaultProfile(nowMs);
         data.rewardedSessionIds = [];
+        data.achievements = [];
+        data.contentMastery = createEmptyContentMastery();
         break;
       case 'ALL': {
         const fresh = createDefaultStorageData(nowMs);
@@ -257,14 +390,16 @@ export class StorageService {
         records: data.records,
         settings: data.settings,
         recentSessions: data.recentSessions,
+        contentMastery: data.contentMastery,
+        achievements: data.achievements,
       },
       null,
       2
     );
   }
 
-  private async persist(data: StorageDataV2): Promise<void> {
+  private async persist(data: StorageDataV3): Promise<void> {
     this.cached = data;
-    await this.memento.update(STORAGE_KEYS.ROOT_V2, data);
+    await this.memento.update(STORAGE_KEYS.ROOT_V3, data);
   }
 }

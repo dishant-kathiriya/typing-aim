@@ -41,6 +41,16 @@ export interface FloatingText {
   scale: number;
 }
 
+export interface Shockwave {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface Star {
   x: number;
   y: number;

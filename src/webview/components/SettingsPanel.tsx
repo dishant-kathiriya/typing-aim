@@ -1,11 +1,19 @@
 import { useState } from 'react';
-import type {
-  ArcadeTheme,
-  DifficultySetting,
-  ResetScope,
-  UserSettings,
-  WordPack,
+import { GAME_METADATA_CATALOG } from '../../engine/registry/GameRegistry';
+import {
+  ALL_CONTENT_CATEGORIES,
+  ALL_GAME_IDS,
+  contentCategoryToWordPack,
+  wordPackToContentCategory,
+  type ArcadeTheme,
+  type ContentCategory,
+  type DifficultySetting,
+  type GameId,
+  type ResetScope,
+  type UserSettings,
+  type WordPack,
 } from '../../shared/types';
+import { CONTENT_CATEGORY_META } from '../contentCatalog';
 
 export interface SettingsPanelProps {
   settings: UserSettings;
@@ -94,6 +102,19 @@ export function SettingsPanel({
       <div className="settings-group">
         <h3>Gameplay</h3>
         <label className="setting-row">
+          <span>Default Game</span>
+          <select
+            value={settings.lastSelectedGame}
+            onChange={(e) => update('lastSelectedGame', e.target.value as GameId)}
+          >
+            {ALL_GAME_IDS.map((id) => (
+              <option key={id} value={id}>
+                {GAME_METADATA_CATALOG[id].title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="setting-row">
           <span>Difficulty</span>
           <select
             value={settings.difficulty}
@@ -107,10 +128,37 @@ export function SettingsPanel({
           </select>
         </label>
         <label className="setting-row">
-          <span>Word Pack</span>
+          <span>Default Content Category</span>
+          <select
+            value={settings.defaultContentCategory}
+            onChange={(e) => {
+              const cat = e.target.value as ContentCategory;
+              onChange({
+                ...settings,
+                defaultContentCategory: cat,
+                wordPack: contentCategoryToWordPack(cat),
+              });
+            }}
+          >
+            {ALL_CONTENT_CATEGORIES.map((catId) => (
+              <option key={catId} value={catId}>
+                {CONTENT_CATEGORY_META[catId].label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="setting-row">
+          <span>Legacy Word Pack</span>
           <select
             value={settings.wordPack}
-            onChange={(e) => update('wordPack', e.target.value as WordPack)}
+            onChange={(e) => {
+              const pack = e.target.value as WordPack;
+              onChange({
+                ...settings,
+                wordPack: pack,
+                defaultContentCategory: wordPackToContentCategory(pack),
+              });
+            }}
           >
             {WORD_PACKS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -118,6 +166,22 @@ export function SettingsPanel({
               </option>
             ))}
           </select>
+        </label>
+        <label className="setting-row">
+          <span>Auto-Pause on Blur / Tab Switch</span>
+          <input
+            type="checkbox"
+            checked={settings.autoPauseOnBlur}
+            onChange={(e) => update('autoPauseOnBlur', e.target.checked)}
+          />
+        </label>
+        <label className="setting-row">
+          <span>Show Combo Popups</span>
+          <input
+            type="checkbox"
+            checked={settings.showComboPopups}
+            onChange={(e) => update('showComboPopups', e.target.checked)}
+          />
         </label>
         <label className="setting-row">
           <span>Keyboard Visualization</span>

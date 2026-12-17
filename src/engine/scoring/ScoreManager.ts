@@ -33,7 +33,11 @@ export class ScoreManager {
     return this.currentMultiplier;
   }
 
-  public awardTarget(target: TargetEntity, burstWpm: number): {
+  public awardTarget(
+    target: TargetEntity,
+    burstWpm: number,
+    externalMultiplier: number = 1
+  ): {
     pointsAwarded: number;
     perfect: boolean;
     combo: number;
@@ -52,9 +56,10 @@ export class ScoreManager {
           ? ENGINE_CONSTANTS.FAST_TARGET_BONUS
           : 0;
     const comboBonus = this.comboManager.getComboBonus();
+    const effectiveExternal = Number.isFinite(externalMultiplier) && externalMultiplier > 0 ? externalMultiplier : 1;
 
     const pointsAwarded = Math.round(
-      (basePoints + perfectBonus + specialBonus + comboBonus) * multiplier
+      (basePoints + perfectBonus + specialBonus + comboBonus) * multiplier * effectiveExternal
     );
     this.score += pointsAwarded;
 
@@ -76,6 +81,15 @@ export class ScoreManager {
     this.comboManager.breakCombo();
     this.score = Math.max(0, this.score - ENGINE_CONSTANTS.MISS_SCORE_PENALTY);
     this.updateMultiplier(burstWpm);
+  }
+
+  public awardBonusPoints(points: number): number {
+    if (!Number.isFinite(points) || points <= 0) {
+      return 0;
+    }
+    const rounded = Math.round(points);
+    this.score += rounded;
+    return rounded;
   }
 
   public reset(): void {

@@ -1,6 +1,7 @@
 .vscode/**
 src/**
 tests/**
+docs/**
 coverage/**
 dist-test/**
 dist/**/*.map

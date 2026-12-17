@@ -2,7 +2,9 @@ import * as vscode from 'vscode';
 import { StorageService } from './storage/StorageService';
 import { TypingAimPanel, type PanelHostDelegate } from './TypingAimPanel';
 
-export function activate(context: vscode.ExtensionContext): { storage: StorageService } {
+export function activate(
+  context: vscode.ExtensionContext
+): { storage: StorageService; globalState: vscode.Memento } {
   const storage = new StorageService(context.globalState);
 
   const delegate: PanelHostDelegate = {
@@ -13,6 +15,8 @@ export function activate(context: vscode.ExtensionContext): { storage: StorageSe
         settings: data.settings,
         records: data.records,
         recentSessions: data.recentSessions,
+        achievements: data.achievements,
+        contentMastery: data.contentMastery,
       };
     },
     onMessage: async (message, reply) => {
@@ -27,6 +31,8 @@ export function activate(context: vscode.ExtensionContext): { storage: StorageSe
               settings: updated.settings,
               records: updated.records,
               recentSessions: updated.recentSessions,
+              achievements: updated.achievements,
+              contentMastery: updated.contentMastery,
             },
           });
           break;
@@ -42,6 +48,9 @@ export function activate(context: vscode.ExtensionContext): { storage: StorageSe
               recentSessions: saved.data.recentSessions,
               newRecords: saved.newRecords,
               xpReward: saved.xpReward,
+              achievements: saved.data.achievements,
+              newAchievements: saved.newAchievements,
+              contentMastery: saved.data.contentMastery,
             },
           });
           break;
@@ -56,6 +65,8 @@ export function activate(context: vscode.ExtensionContext): { storage: StorageSe
               settings: reset.settings,
               records: reset.records,
               recentSessions: reset.recentSessions,
+              achievements: reset.achievements,
+              contentMastery: reset.contentMastery,
             },
           });
           break;
@@ -93,7 +104,7 @@ export function activate(context: vscode.ExtensionContext): { storage: StorageSe
   statusBarItem.show();
 
   context.subscriptions.push(openArenaCmd, quickPlayCmd, statusBarItem);
-  return { storage };
+  return { storage, globalState: context.globalState };
 }
 
 export function deactivate(): void {

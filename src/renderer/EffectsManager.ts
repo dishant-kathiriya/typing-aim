@@ -1,28 +1,31 @@
+import { POWER_UP_CATALOG } from '../engine/combat/PowerUpManager';
 import { ENGINE_CONSTANTS } from '../engine/constants';
+import type { GameControllerEvent, GameHudSnapshot } from '../engine/core/IGameController';
 import type { EngineEvent, HudSnapshot, TargetEntity } from '../engine/types';
-import type { FloatingText, LaserBeam, Particle, RendererOptions } from './types';
+import type { FloatingText, LaserBeam, Particle, RendererOptions, Shockwave } from './types';
 
 export const MAX_PARTICLES = 200;
 const TURRET_X = ENGINE_CONSTANTS.ARENA_WIDTH / 2;
 const TURRET_Y = ENGINE_CONSTANTS.DEFENSE_LINE_Y;
 
 export const ARCADE_COLORS = {
-  bgDeep: '#060913',
-  bgNavy: '#0c1428',
-  cyan: '#22d3ee',
-  purple: '#a855f7',
-  orange: '#fb923c',
-  lime: '#84cc16',
-  emerald: '#4ade80',
-  rose: '#fb7185',
-  amber: '#fbbf24',
-  white: '#f8fafc',
+  bgDeep: '#070a12',
+  bgNavy: '#0e1526',
+  cyan: '#38c6d9',
+  purple: '#9d6fe8',
+  orange: '#e88b4f',
+  lime: '#94c954',
+  emerald: '#4ec48b',
+  rose: '#e56b7d',
+  amber: '#e5b34c',
+  white: '#eef2f6',
 } as const;
 
 export class EffectsManager {
   private readonly particlePool: Particle[] = [];
   private readonly lasers: LaserBeam[] = [];
   private readonly floatingTexts: FloatingText[] = [];
+  private readonly shockwaves: Shockwave[] = [];
 
   private options: RendererOptions;
   private shakeIntensity = 0;
@@ -85,6 +88,10 @@ export class EffectsManager {
     return this.floatingTexts;
   }
 
+  public getShockwaves(): readonly Shockwave[] {
+    return this.shockwaves;
+  }
+
   public getShakeOffset(): { x: number; y: number } {
     return { x: this.shakeOffsetX, y: this.shakeOffsetY };
   }
@@ -103,6 +110,228 @@ export class EffectsManager {
 
   public getCelebration(): { banner: string | null; timer: number } {
     return { banner: this.celebrationBanner, timer: this.celebrationTimer };
+  }
+
+  public handleControllerEvent(
+    event: GameControllerEvent,
+    snapshot: GameHudSnapshot,
+    targets: readonly TargetEntity[]
+  ): void {
+    switch (event.type) {
+      case 'PROJECTILE_SPAWNED':
+        this.aimTurretAt(event.projectile.targetX, event.projectile.targetY);
+        this.spawnBurst(
+          event.projectile.startX,
+          event.projectile.startY,
+          3,
+          event.projectile.color,
+          80,
+          0.18
+        );
+        break;
+      case 'PROJECTILE_HIT': {
+        const hit = event.hit;
+        const color =
+          hit.kind === 'EMP'
+            ? ARCADE_COLORS.amber
+            : hit.kind === 'HEAVY'
+              ? ARCADE_COLORS.orange
+              : hit.kind === 'PLASMA'
+                ? ARCADE_COLORS.purple
+                : ARCADE_COLORS.cyan;
+        this.spawnBurst(hit.x, hit.y, hit.splashRadius > 0 ? 12 : 6, color, 140, 0.35);
+        if (hit.splashRadius > 0) {
+          this.spawnShockwave(hit.x, hit.y, hit.splashRadius, color, 0.32);
+        }
+        break;
+      }
+      case 'POWERUP_ACTIVATED': {
+        const def = POWER_UP_CATALOG[event.powerUpId];
+        this.triggerCelebration(`${def.label.toUpperCase()}!`);
+        if (event.powerUpId === 'EMP_BLAST') {
+          this.spawnShockwave(TURRET_X, TURRET_Y - 14, 520, def.accentColor, 0.55);
+          this.triggerShake(8);
+        }
+        break;
+      }
+      case 'POWERUP_EXPIRED':
+        return;
+      case 'AMMO_TIER_CHANGED':
+        if (event.ammoTier > 1) {
+          this.spawnFloatingText(
+            TURRET_X,
+            TURRET_Y - 46,
+            `CANNON TIER ${event.ammoTier}`,
+            ARCADE_COLORS.amber,
+            1.1,
+            1.05
+          );
+        }
+        break;
+      case 'RACER_NITRO_ACTIVATED':
+        this.triggerCelebration('NITRO SURGE!');
+        this.spawnBurst(500, 610, 16, ARCADE_COLORS.cyan, 210, 0.45);
+        this.triggerShake(5);
+        break;
+      case 'RACER_COLLISION':
+        if (event.shielded) {
+          this.triggerCelebration('SHIELD ABSORBED!');
+          this.spawnShockwave(500, 588, 120, ARCADE_COLORS.emerald, 0.35);
+        } else {
+          this.triggerShake(9);
+          this.spawnBurst(500, 588, 18, ARCADE_COLORS.rose, 220, 0.5);
+        }
+        break;
+      case 'RACER_OVERTAKE':
+        this.spawnFloatingText(
+          500,
+          470,
+          `OVERTAKE! P${event.newRank}`,
+          ARCADE_COLORS.amber,
+          1.0,
+          1.05
+        );
+        break;
+      case 'RACER_STAGE_ADVANCED':
+        this.triggerCelebration(`STAGE ${event.stage}/${event.totalStages}!`);
+        break;
+      case 'KEY_HIT': {
+        const target = targets.find((t) => t.id === event.targetId);
+        if (target) {
+          this.aimTurretAt(target.x, target.y);
+        }
+        break;
+      }
+      case 'TARGET_DESTROYED': {
+        this.aimTurretAt(event.target.x, event.target.y);
+        const burstColor =
+          event.target.kind === 'BONUS'
+            ? ARCADE_COLORS.purple
+            : event.target.kind === 'FAST'
+              ? ARCADE_COLORS.orange
+              : ARCADE_COLORS.lime;
+        this.spawnBurst(event.target.x, event.target.y, 18, burstColor, 190, 0.55);
+        const label = event.perfect
+          ? `+${event.pointsAwarded} PERFECT`
+          : `+${event.pointsAwarded}`;
+        this.spawnFloatingText(
+          event.target.x,
+          event.target.y - 12,
+          label,
+          event.perfect ? ARCADE_COLORS.lime : ARCADE_COLORS.cyan,
+          0.95,
+          1.0
+        );
+        this.triggerShake(event.target.kind === 'BONUS' ? 7 : 4.5);
+
+        if (snapshot.combo > 0 && snapshot.combo % 10 === 0) {
+          this.triggerCelebration(`COMBO x${snapshot.combo}!`);
+        } else if (
+          !this.personalBestCelebrated &&
+          this.options.personalBestScore > 0 &&
+          snapshot.score > this.options.personalBestScore
+        ) {
+          this.personalBestCelebrated = true;
+          this.triggerCelebration('NEW PERSONAL BEST!');
+        }
+        break;
+      }
+      case 'DEEP_DIVE_SONAR_PING':
+        break;
+      case 'DEEP_DIVE_OXYGEN_RESTORED':
+        this.spawnFloatingText(
+          205,
+          310,
+          `+${Math.round(event.amountPct)}% O2`,
+          '#4fc3b5',
+          0.9,
+          1.0
+        );
+        break;
+      case 'DEEP_DIVE_HULL_HIT':
+        if (event.shielded) {
+          this.spawnFloatingText(175, 310, 'SHIELDED!', ARCADE_COLORS.emerald, 0.9, 1.0);
+        } else {
+          this.triggerShake(8);
+          this.spawnFloatingText(
+            175,
+            310,
+            `-${Math.round(event.damagePct)}% HULL`,
+            ARCADE_COLORS.rose,
+            0.9,
+            1.0
+          );
+        }
+        break;
+      case 'DEEP_DIVE_TREASURE_UNLOCKED':
+        this.triggerCelebration(`TREASURE +${event.bonusPoints}!`);
+        break;
+      case 'DEEP_DIVE_ZONE_CHANGED':
+        this.triggerCelebration(`${event.zone.replace('_', ' ')} (${event.depthMeters}m)`);
+        break;
+      case 'SPACE_ABILITY_ACTIVATED':
+        this.triggerCelebration(`${event.label.toUpperCase()}!`);
+        if (event.abilityId === 'EMP_NOVA') {
+          this.spawnShockwave(500, 370, 340, ARCADE_COLORS.purple, 0.55);
+          this.triggerShake(7);
+        }
+        break;
+      case 'SPACE_WEAPON_UPGRADED':
+        this.triggerCelebration(`${event.weaponUpgrade.replace(/_/g, ' ')}!`);
+        break;
+      case 'SPACE_SHIELD_RECHARGED':
+        this.spawnFloatingText(500, 315, `+${Math.round(event.amountPct)}% SHIELD`, ARCADE_COLORS.cyan, 0.9, 1.0);
+        break;
+      case 'SPACE_HULL_HIT':
+        if (event.evaded) {
+          this.spawnFloatingText(500, 315, 'EVADED!', ARCADE_COLORS.cyan, 0.85, 1.0);
+        } else if (event.shieldAbsorbed) {
+          this.triggerShake(5);
+          this.spawnFloatingText(500, 315, `-${Math.round(event.damagePct)}% SHIELD`, ARCADE_COLORS.amber, 0.85, 1.0);
+        } else {
+          this.triggerShake(9);
+          this.spawnFloatingText(500, 315, 'HULL HIT!', ARCADE_COLORS.rose, 0.95, 1.05);
+        }
+        break;
+      case 'SPACE_ASTEROID_SPLIT':
+        this.spawnBurst(event.x, event.y, 12, ARCADE_COLORS.orange, 170, 0.45);
+        break;
+      case 'RUNNER_ACTION_TRIGGERED': {
+        const actionColor =
+          event.action === 'SLIDE'
+            ? ARCADE_COLORS.cyan
+            : event.action === 'JUMP'
+              ? ARCADE_COLORS.orange
+              : event.action === 'RAIL'
+                ? ARCADE_COLORS.lime
+                : ARCADE_COLORS.purple;
+        this.spawnBurst(180, 515, 10, actionColor, 165, 0.35);
+        this.spawnFloatingText(180, 460, event.action, actionColor, 0.85, 1.0);
+        break;
+      }
+      case 'RUNNER_COLLISION':
+        if (event.shielded) {
+          this.spawnFloatingText(180, 450, 'PHASE CLOAK!', ARCADE_COLORS.emerald, 0.9, 1.0);
+          this.spawnShockwave(180, 510, 110, ARCADE_COLORS.emerald, 0.3);
+        } else {
+          this.triggerShake(9);
+          this.spawnBurst(180, 510, 16, ARCADE_COLORS.rose, 200, 0.45);
+          this.spawnFloatingText(180, 450, '-1 INTEGRITY', ARCADE_COLORS.rose, 0.95, 1.05);
+        }
+        break;
+      case 'RUNNER_STUMBLE':
+        this.spawnBurst(180, 520, 6, ARCADE_COLORS.amber, 120, 0.25);
+        break;
+      case 'RUNNER_BIOME_CHANGED':
+        this.triggerCelebration(`${event.biomeName.toUpperCase()} (${event.distanceMeters}m)!`);
+        break;
+      case 'RUNNER_POWERUP_AUTO_CLEAR':
+        this.spawnFloatingText(210, 450, 'MAG-BOOTS CLEAR!', ARCADE_COLORS.amber, 0.9, 1.0);
+        break;
+      default:
+        this.handleEngineEvent(event, snapshot, targets);
+        break;
+    }
   }
 
   public handleEngineEvent(
@@ -250,6 +479,21 @@ export class EffectsManager {
       ft.y += ft.vy * dt;
     }
 
+    // Update shockwaves
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      if (!sw) {
+        continue;
+      }
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const progress = 1 - sw.life / sw.maxLife;
+      sw.radius = sw.maxRadius * progress;
+    }
+
     // Timers
     if (this.shieldWarningTimer > 0) {
       this.shieldWarningTimer = Math.max(0, this.shieldWarningTimer - dt);
@@ -354,6 +598,27 @@ export class EffectsManager {
     });
   }
 
+  public spawnShockwave(
+    x: number,
+    y: number,
+    maxRadius: number,
+    color: string,
+    maxLife: number
+  ): void {
+    if (!this.options.visualEffects) {
+      return;
+    }
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 4,
+      maxRadius,
+      color,
+      life: maxLife,
+      maxLife,
+    });
+  }
+
   public reset(): void {
     for (let i = 0; i < this.particlePool.length; i++) {
       const p = this.particlePool[i];
@@ -363,6 +628,7 @@ export class EffectsManager {
     }
     this.lasers.length = 0;
     this.floatingTexts.length = 0;
+    this.shockwaves.length = 0;
     this.shakeIntensity = 0;
     this.shakeOffsetX = 0;
     this.shakeOffsetY = 0;
