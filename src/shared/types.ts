@@ -130,6 +130,7 @@ export interface UserSettings {
   keystrokeSound: KeystrokeSoundProfile;
   hudDensity: HudDensity;
   lastRunByGame: Partial<Record<GameId, LastGameRunPreset>>;
+  lowGraphics: boolean;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -151,6 +152,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   keystrokeSound: 'tactile',
   hudDensity: 'compact',
   lastRunByGame: {},
+  lowGraphics: false,
 };
 
 export interface PlayerProfile {

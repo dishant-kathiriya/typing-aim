@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DifficultyLevel } from '../../engine/types';
 import { GameSessionAdapter, type GameHudUiState } from '../../renderer/GameSessionAdapter';
+import type { IGameRenderer } from '../../renderer/IGameRenderer';
+import { TypingRacerOverlayRenderer } from '../../renderer/TypingRacerOverlayRenderer';
+import { TypingRacerRenderer } from '../../renderer/TypingRacerRenderer';
+import { TypingRacer3DRenderer } from '../../renderer/racer3d/TypingRacer3DRenderer';
 import { clampDpr } from '../../renderer/ViewportMath';
 import {
   wordPackToContentCategory,
@@ -34,6 +38,7 @@ export interface GameCanvasHostProps {
   visualEffects: boolean;
   screenShake: boolean;
   reducedMotion: boolean;
+  lowGraphics?: boolean;
   showComboPopups?: boolean;
   calmEffectsMode?: boolean;
   keystrokeSound?: KeystrokeSoundProfile;
@@ -62,6 +67,7 @@ export function GameCanvasHost({
   visualEffects,
   screenShake,
   reducedMotion,
+  lowGraphics = false,
   showComboPopups = true,
   calmEffectsMode = false,
   keystrokeSound = 'tactile',
@@ -78,9 +84,12 @@ export function GameCanvasHost({
 }: GameCanvasHostProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const racer3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const racer3dRef = useRef<TypingRacer3DRenderer | null>(null);
   const adapterRef = useRef<GameSessionAdapter | null>(null);
   const [hud, setHud] = useState<GameHudUiState | null>(null);
   const [stageFocused, setStageFocused] = useState(true);
+  const [webglFailed, setWebglFailed] = useState(false);
   const onSessionEndRef = useRef(onSessionEnd);
   onSessionEndRef.current = onSessionEnd;
   const onToggleMuteRef = useRef(onToggleMute);
@@ -97,6 +106,8 @@ export function GameCanvasHost({
   screenShakeRef.current = screenShake;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
+  const lowGraphicsRef = useRef(lowGraphics);
+  lowGraphicsRef.current = lowGraphics;
   const showComboPopupsRef = useRef(showComboPopups);
   showComboPopupsRef.current = showComboPopups;
   const calmEffectsModeRef = useRef(calmEffectsMode);
@@ -127,7 +138,50 @@ export function GameCanvasHost({
       trackId,
       environmentId,
     });
-    const renderer = registry.createRenderer(gameId);
+
+    let racer3d: TypingRacer3DRenderer | null = null;
+    let renderer: IGameRenderer;
+
+    if (gameId === 'typing-racer' && racer3dCanvasRef.current && !webglFailed) {
+      const assetsBaseUri =
+        document.getElementById('root')?.getAttribute('data-racer-assets-uri') ?? '';
+      const overlayRenderer = new TypingRacerOverlayRenderer();
+      const fallback2dRenderer = new TypingRacerRenderer();
+      let pendingDt = 0.016;
+
+      racer3d = new TypingRacer3DRenderer(racer3dCanvasRef.current, {
+        assetsBaseUri,
+        lowGraphics: lowGraphicsRef.current,
+        reducedMotion: effectiveReducedMotion,
+        onWebGLFailed: () => {
+          setWebglFailed(true);
+        },
+      });
+      racer3dRef.current = racer3d;
+
+      renderer = {
+        updateBackground(dt, isReducedMotion) {
+          pendingDt = dt;
+          if (racer3d && !racer3d.isWebGLFailed()) {
+            overlayRenderer.updateBackground(dt, isReducedMotion);
+          } else {
+            fallback2dRenderer.updateBackground(dt, isReducedMotion);
+          }
+        },
+        render(ctx, w, h, renderState, effects, isReducedMotion) {
+          if (racer3d && !racer3d.isWebGLFailed()) {
+            overlayRenderer.setLowGraphics(lowGraphicsRef.current);
+            racer3d.renderFrame(renderState, pendingDt);
+            pendingDt = 0;
+            overlayRenderer.render(ctx, w, h, renderState, effects, isReducedMotion);
+          } else {
+            fallback2dRenderer.render(ctx, w, h, renderState, effects, isReducedMotion);
+          }
+        },
+      };
+    } else {
+      renderer = registry.createRenderer(gameId);
+    }
 
     const unsubEvents = controller.onEvent((event) => {
       soundRef.current?.handleControllerEvent(event, controller.getSnapshot());
@@ -145,6 +199,7 @@ export function GameCanvasHost({
         canvas.width = nextW;
         canvas.height = nextH;
       }
+      racer3d?.resize(rect.width, rect.height);
     };
 
     syncCanvasSize();
@@ -178,7 +233,9 @@ export function GameCanvasHost({
       if (document.hidden && !autoPauseRef.current) {
         return;
       }
-      adapter.setVisible(!document.hidden);
+      const nextVisible = !document.hidden;
+      racer3d?.setVisible(nextVisible);
+      adapter.setVisible(nextVisible);
     };
     const handleBlur = () => {
       setStageFocused(false);
@@ -240,6 +297,8 @@ export function GameCanvasHost({
       resizeObserver.disconnect();
       unsubEvents();
       soundRef.current?.stopMusic();
+      racer3d?.dispose();
+      racer3dRef.current = null;
       adapter.destroy();
       registry.releaseActiveController();
       adapterRef.current = null;
@@ -261,6 +320,10 @@ export function GameCanvasHost({
   }, [visualEffects, screenShake, reducedMotion, personalBestScore, showComboPopups, calmEffectsMode]);
 
   useEffect(() => {
+    racer3dRef.current?.setLowGraphics(lowGraphics);
+  }, [lowGraphics]);
+
+  useEffect(() => {
     soundManager?.setKeystrokeSound(keystrokeSound);
   }, [soundManager, keystrokeSound]);
 
@@ -268,6 +331,7 @@ export function GameCanvasHost({
     if (!hostVisible && !autoPauseOnBlur) {
       return;
     }
+    racer3dRef.current?.setVisible(hostVisible);
     adapterRef.current?.setVisible(hostVisible);
   }, [hostVisible, autoPauseOnBlur]);
 
@@ -302,6 +366,9 @@ export function GameCanvasHost({
         containerRef.current?.focus();
       }}
     >
+      {gameId === 'typing-racer' && !webglFailed && (
+        <canvas ref={racer3dCanvasRef} className="racer-3d-canvas" />
+      )}
       <canvas ref={canvasRef} className="arena-canvas" />
 
       {!autoPauseOnBlur && !stageFocused && !isPaused && (

@@ -147,6 +147,9 @@ export class TypingAimPanel {
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview', 'index.css')
     );
+    const racerAssetsUri = webview
+      .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'assets', 'racer'))
+      .toString();
 
     const nonce = crypto.randomBytes(16).toString('hex');
 
@@ -157,13 +160,13 @@ export class TypingAimPanel {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; font-src ${webview.cspSource}; connect-src 'none';"
+    content="default-src 'none'; img-src ${webview.cspSource} data: blob:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; font-src ${webview.cspSource}; connect-src ${webview.cspSource} blob: data:;"
   />
   <link rel="stylesheet" href="${styleUri.toString()}" />
   <title>Typing Aim</title>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root" data-racer-assets-uri="${racerAssetsUri}"></div>
   <script nonce="${nonce}" src="${scriptUri.toString()}"></script>
 </body>
 </html>`;

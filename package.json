@@ -78,8 +78,10 @@
     "package:vsix": "vsce package"
   },
   "dependencies": {
+    "@types/three": "^0.188.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

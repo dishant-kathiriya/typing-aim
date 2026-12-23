@@ -307,6 +307,14 @@ export function SettingsPanel({
             onChange={(e) => update('reducedMotion', e.target.checked)}
           />
         </label>
+        <label className="setting-row">
+          <span>Low graphics (Typing Racer 3D)</span>
+          <input
+            type="checkbox"
+            checked={settings.lowGraphics}
+            onChange={(e) => update('lowGraphics', e.target.checked)}
+          />
+        </label>
       </div>
 
       <div className="settings-group">

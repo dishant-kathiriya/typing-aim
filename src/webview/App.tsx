@@ -256,6 +256,7 @@ export function App() {
           visualEffects={state.settings.visualEffects}
           screenShake={state.settings.screenShake}
           reducedMotion={state.settings.reducedMotion}
+          lowGraphics={state.settings.lowGraphics}
           showComboPopups={state.settings.showComboPopups}
           calmEffectsMode={state.settings.calmEffectsMode}
           keystrokeSound={state.settings.keystrokeSound}

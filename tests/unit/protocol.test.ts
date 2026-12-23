@@ -326,4 +326,19 @@ describe('protocol runtime validation', () => {
       ).toBe(false);
     }
   });
+
+  it('validates optional lowGraphics boolean setting', () => {
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: { ...DEFAULT_USER_SETTINGS, lowGraphics: true },
+      })
+    ).toBe(true);
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: { ...DEFAULT_USER_SETTINGS, lowGraphics: 'yes' },
+      })
+    ).toBe(false);
+  });
 });

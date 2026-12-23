@@ -293,6 +293,9 @@ export function isUserSettings(value: unknown): value is UserSettings {
   if (value.lastRunByGame !== undefined && !isLastRunByGame(value.lastRunByGame)) {
     return false;
   }
+  if (value.lowGraphics !== undefined && typeof value.lowGraphics !== 'boolean') {
+    return false;
+  }
 
   return true;
 }

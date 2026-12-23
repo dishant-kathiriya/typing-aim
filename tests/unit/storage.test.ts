@@ -697,5 +697,9 @@ describe('Phase 2A: v2 -> v3 migration, per-game records & settings sync', () =>
       targetWave: 20,
       difficulty: 'NORMAL',
     });
+
+    expect(DEFAULT_USER_SETTINGS.lowGraphics).toBe(false);
+    expect(sanitizeSettings({ lowGraphics: true }).lowGraphics).toBe(true);
+    expect(sanitizeSettings({ lowGraphics: 'invalid' }).lowGraphics).toBe(false);
   });
 });

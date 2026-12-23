@@ -185,6 +185,10 @@ export function sanitizeSettings(raw: unknown): UserSettings {
       ? (raw.hudDensity as HudDensity)
       : DEFAULT_USER_SETTINGS.hudDensity,
     lastRunByGame,
+    lowGraphics:
+      typeof raw.lowGraphics === 'boolean'
+        ? raw.lowGraphics
+        : DEFAULT_USER_SETTINGS.lowGraphics,
   };
 }
 
