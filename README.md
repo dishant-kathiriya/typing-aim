@@ -11,7 +11,7 @@
 
 Typing Aim is **not** a traditional plain-text typing test. It is a self-contained HTML5 Canvas arcade game inside VS Code designed for developers:
 
-- **100% Offline & Private**: Zero network requests (`connect-src 'none'`), zero telemetry, no account required.
+- **100% Local & Private**: Zero external internet/CDN requests, zero telemetry, no account required. All 3D libraries and assets are bundled locally and loaded via `asWebviewUri` (`connect-src ${webview.cspSource} blob: data:`, `img-src ${webview.cspSource} data: blob:`, `script-src 'nonce-...' 'wasm-unsafe-eval'`, `worker-src ${webview.cspSource} blob:`).
 - **Zero Editor Interference**: Never monitors your normal code typing, never reads workspace source files, and never hijacks editor shortcuts.
 - **11,275+ Offline Words & Sentences**: Includes English vocabulary, general programming, JavaScript, TypeScript, Python, Dart/Flutter, and full coding/English sentences.
 
@@ -47,11 +47,22 @@ Typing Aim is **not** a traditional plain-text typing test. It is a self-contain
 - **Developer Terms**: Programming, JavaScript, TypeScript, Python, and Dart/Flutter terminology (including syntax like `=>`, `Pick<T, K>`, `__init__`, `State<T>`).
 - **Sentences & Phrases**: `770` full English and code phrases (e.g., `const sum = (a, b) => a + b`, `git commit -m 'fix edge case'`).
 
+### 3D Typing Racer (`Three.js` WebGL)
+- **Realistic Night City Highway**: Perspective 3D road with Poly Haven CC0 1K PBR wet asphalt textures, dark navy sky gradient, night city HDRI reflections (`modern_buildings_night_1k.hdr`), street lamps, light fog, and parallax skyscrapers with subtle lit windows.
+- **Sports Cars & Nitro**: Player and 4 colored rival cars powered by `CarConcept.glb` with dual red tail lights, soft wet-road reflections, under-car contact shadows, flickering blue-white/orange nitro flames, edge-only speed lines, and subtle camera shake.
+- **Selective Bloom & `Low graphics` Setting**: `UnrealBloomPass` highlights headlights, tail lights, and reflectors. Enabling **Low graphics** in Settings disables bloom, HDRI reflections, dynamic shadows, speed lines, and camera shake, adds a neutral hemisphere + rear fill light for clear visibility, reduces skyline/lamp density, and caps the WebGL canvas DPR at `1x` while keeping the 2D typing text overlay sharp.
+- **Automatic 2D Fallback**: Gracefully falls back to the 2D Canvas renderer if WebGL is unavailable.
+
 ### Visuals, Themes & Synthesized Audio
-- **HTML5 Canvas Space Arena**: 3-layer parallax starfield, cyber-grid, rotating defense turret, glowing laser beams, pooled particle explosions, floating score popups, and screen shake.
-- **3 Arcade Themes**: `Neon Arcade`, `Cyber Violet`, and `Solar Flare`.
-- **Web Audio Synthesizer**: Zero-dependency procedural SFX (laser, hit, mistake, destruction, combo, shield damage, game over, UI clicks) and optional ambient synth music.
-- **Accessibility**: Reduced Motion toggle (respects OS `prefers-reduced-motion`), Visual Effects toggle, Screen Shake toggle, and optional on-screen Keyboard Guide.
+- **5 Arcade Games**: `Typing Arena`, `Typing Racer` (3D), `Deep Dive`, `Space Survival`, and `Cyber Runner` on a shared `IGameController` / `GameSessionAdapter` architecture.
+- **Themes**: `VS Code Adaptive`, `Studio Dark` (`Neon Arcade`), `Midnight Slate` (`Cyber Violet`), and `Warm Amber` (`Solar Flare`).
+- **Web Audio Synthesizer**: Zero-dependency procedural SFX with `Tactile Soft`, `Arcade Synth`, and `Off` keystroke profiles plus optional ambient synth music.
+- **Accessibility**: **Low graphics (Typing Racer 3D)** toggle, **Calm Cockpit Mode**, Reduced Motion toggle (respects OS `prefers-reduced-motion`), Visual Effects toggle, Screen Shake toggle, `Compact`/`Standard` HUD density, and optional on-screen Keyboard Guide.
+
+### Third-Party Asset Credits
+- **Sports Car Model (`assets/racer/CarConcept.glb`)**: [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) from Khronos Group `glTF-Sample-Assets`, licensed under **CC BY 4.0** (© 2024 Darmstadt Graphics Group GmbH / Eric Chadwick; original base model by Unity Fan, CC0). Modified for this extension (compressed with Meshopt + WebP, logos hidden, rival cars recolored).
+- **Textures & HDRI**: Poly Haven [`asphalt_02`](https://polyhaven.com/a/asphalt_02) and [`modern_buildings_night`](https://polyhaven.com/a/modern_buildings_night) (**CC0 1.0**).
+- Full attribution and Khronos trademark notices are bundled in [`assets/racer/ATTRIBUTION.md`](assets/racer/ATTRIBUTION.md).
 
 ### Local Persistence & Progression
 Stored strictly on your local machine using VS Code's `globalState`:
@@ -104,7 +115,7 @@ npm run package:vsix
 
 ### Installing the Local VSIX
 ```bash
-code --install-extension typing-aim-1.0.0.vsix
+code --install-extension typing-aim-3.1.0.vsix
 ```
 
 ---

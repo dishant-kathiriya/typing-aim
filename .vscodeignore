@@ -12,3 +12,4 @@ vitest.config.ts
 esbuild.config.mjs
 *.vsix
 .gitignore
+assets/icons.png
