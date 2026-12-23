@@ -222,4 +222,108 @@ describe('protocol runtime validation', () => {
       })
     ).toBe(false);
   });
+
+  it('validates v3.1 UserSettings fields and OPEN_EXTERNAL_URL https:// allowlist', () => {
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: {
+          ...DEFAULT_USER_SETTINGS,
+          theme: 'vscode-adaptive',
+          calmEffectsMode: true,
+          keystrokeSound: 'arcade',
+          hudDensity: 'standard',
+          lastRunByGame: {
+            'typing-racer': {
+              mode: 'TIME_ATTACK',
+              contentCategory: 'prog-syntax',
+              durationSec: 120,
+              targetWave: 5,
+              difficulty: 'HARD',
+              trackId: 'alpine-circuit',
+            },
+          },
+        },
+      })
+    ).toBe(true);
+
+    // Rejects invalid v3.1 fields
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: {
+          ...DEFAULT_USER_SETTINGS,
+          keystrokeSound: 'mechanical-loud',
+        },
+      })
+    ).toBe(false);
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: {
+          ...DEFAULT_USER_SETTINGS,
+          hudDensity: 'ultra-wide',
+        },
+      })
+    ).toBe(false);
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: {
+          ...DEFAULT_USER_SETTINGS,
+          lastRunByGame: {
+            'unknown-game': {
+              mode: 'QUICK_PLAY',
+              contentCategory: 'mixed',
+              durationSec: 90,
+              targetWave: 5,
+              difficulty: 'NORMAL',
+            },
+          },
+        },
+      })
+    ).toBe(false);
+    expect(
+      isWebviewMessage({
+        type: 'SAVE_SETTINGS',
+        payload: {
+          ...DEFAULT_USER_SETTINGS,
+          lastRunByGame: {
+            'typing-arena': {
+              mode: 'QUICK_PLAY',
+              contentCategory: 'mixed',
+              durationSec: 5, // below [15..600]
+              targetWave: 5,
+              difficulty: 'NORMAL',
+            },
+          },
+        },
+      })
+    ).toBe(false);
+
+    // OPEN_EXTERNAL_URL allowlist
+    expect(
+      isWebviewMessage({
+        type: 'OPEN_EXTERNAL_URL',
+        payload: { url: 'https://marketplace.visualstudio.com/items?itemName=typing-aim' },
+      })
+    ).toBe(true);
+
+    for (const badUrl of [
+      'http://example.com',
+      'javascript:alert(1)',
+      'command:workbench.action.openSettings',
+      'file:///etc/passwd',
+      'not-a-url',
+      '',
+      `https://example.com/${'a'.repeat(250)}`,
+    ]) {
+      expect(
+        isWebviewMessage({
+          type: 'OPEN_EXTERNAL_URL',
+          payload: { url: badUrl },
+        })
+      ).toBe(false);
+    }
+  });
 });

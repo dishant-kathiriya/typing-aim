@@ -8,12 +8,16 @@ import type {
   GameSpecificRenderState,
 } from '../engine/core/IGameController';
 import {
-  DEEP_DIVE_CONSTANTS,
   DEEP_DIVE_ZONES,
 } from '../engine/games/deep-dive/types';
 import { ARCADE_COLORS, type EffectsManager } from './EffectsManager';
 import type { IGameRenderer } from './IGameRenderer';
 import { ParticleRenderer } from './ParticleRenderer';
+import {
+  resolveLabelPositions,
+  TargetPlateRenderer,
+} from './TargetPlateRenderer';
+import { applyWorldTransformAndClip, computeViewportTransform } from './ViewportMath';
 
 interface AmbientBubble {
   x: number;
@@ -21,23 +25,27 @@ interface AmbientBubble {
   radius: number;
   speed: number;
   wobblePhase: number;
+  isMarineSnow: boolean;
 }
 
-const BUBBLE_COUNT = 28;
+const BUBBLE_COUNT = 34;
 
 export class DeepDiveRenderer implements IGameRenderer {
   private readonly particles = new ParticleRenderer();
+  private readonly plateRenderer = new TargetPlateRenderer();
   private readonly bubbles: AmbientBubble[] = [];
   private animTime = 0;
 
   constructor() {
     for (let i = 0; i < BUBBLE_COUNT; i++) {
+      const isMarineSnow = i % 3 === 0;
       this.bubbles.push({
-        x: ((i * 137) % ENGINE_CONSTANTS.ARENA_WIDTH),
-        y: ((i * 89) % ENGINE_CONSTANTS.ARENA_HEIGHT),
-        radius: 1.5 + (i % 4) * 1.1,
-        speed: 24 + (i % 5) * 11,
+        x: (i * 137) % ENGINE_CONSTANTS.ARENA_WIDTH,
+        y: (i * 89) % ENGINE_CONSTANTS.ARENA_HEIGHT,
+        radius: isMarineSnow ? 1.2 + (i % 2) * 0.6 : 1.6 + (i % 4) * 1.0,
+        speed: isMarineSnow ? 10 + (i % 3) * 5 : 24 + (i % 5) * 11,
         wobblePhase: i * 0.7,
+        isMarineSnow,
       });
     }
   }
@@ -53,12 +61,15 @@ export class DeepDiveRenderer implements IGameRenderer {
 
     for (let i = 0; i < this.bubbles.length; i++) {
       const b = this.bubbles[i]!;
-      b.y -= b.speed * dt;
+      b.y += b.isMarineSnow ? b.speed * dt : -b.speed * dt;
       b.wobblePhase = (b.wobblePhase + dt * 2.1) % (Math.PI * 2);
-      b.x += Math.sin(b.wobblePhase) * 10 * dt;
+      b.x += Math.sin(b.wobblePhase) * (b.isMarineSnow ? 6 : 10) * dt;
       if (b.y < -12) {
         b.y = ENGINE_CONSTANTS.ARENA_HEIGHT + 12;
         b.x = (b.x + 173) % ENGINE_CONSTANTS.ARENA_WIDTH;
+      } else if (b.y > ENGINE_CONSTANTS.ARENA_HEIGHT + 12) {
+        b.y = -12;
+        b.x = (b.x + 193) % ENGINE_CONSTANTS.ARENA_WIDTH;
       }
     }
   }
@@ -75,43 +86,51 @@ export class DeepDiveRenderer implements IGameRenderer {
       return;
     }
 
-    const scaleX = canvasWidthPx / ENGINE_CONSTANTS.ARENA_WIDTH;
-    const scaleY = canvasHeightPx / ENGINE_CONSTANTS.ARENA_HEIGHT;
+    const viewport = computeViewportTransform(canvasWidthPx, canvasHeightPx);
     const shake = effects.getShakeOffset();
+    const zone = DEEP_DIVE_ZONES[renderState.zone];
 
     ctx.save();
-    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Full-viewport ocean backdrop before centered world transform
+    const fullGrad = ctx.createLinearGradient(0, 0, 0, canvasHeightPx);
+    fullGrad.addColorStop(0, zone.waterTop);
+    fullGrad.addColorStop(1, zone.waterBottom);
+    ctx.fillStyle = fullGrad;
+    ctx.fillRect(0, 0, canvasWidthPx, canvasHeightPx);
+
+    applyWorldTransformAndClip(ctx, viewport);
     if (shake.x !== 0 || shake.y !== 0) {
       ctx.translate(shake.x, shake.y);
     }
 
-    // 1. Depth-reactive ocean backdrop & light shafts
+    // 1. 3-plane parallax ocean depth, caustics & rocky seabed
     this.renderOceanBackdrop(ctx, renderState.zone, renderState.depthMeters, reducedMotion);
 
-    // 2. Rising ambient bubbles
+    // 2. Soft marine snow & rising ambient bubbles
     this.renderBubbles(ctx, renderState.zone);
 
     // 3. Sonar rings
     this.renderSonarRings(ctx, renderState.sonarRings);
 
-    // 4. Underwater entities (mines, vents, creatures, O2 pods, chests, sonar pings, power-ups)
+    // 4. Underwater entities (geometry pass)
     for (let i = 0; i < renderState.entities.length; i++) {
-      this.renderEntity(ctx, renderState.entities[i]!);
+      this.renderEntityGeometry(ctx, renderState.entities[i]!);
     }
 
     // 5. Active sonar/EMP projectiles
     this.renderProjectiles(ctx, renderState.projectiles);
 
-    // 6. Player Submarine
+    // 6. Player Bathyscaphe Submersible
     this.renderSubmarine(ctx, renderState.submarine, reducedMotion);
 
-    // 7. EffectsManager particles, shockwaves, floating texts, celebration banner
+    // 7. Resolved TargetPlateRenderer labels (zero overlap, clamped to [72..645])
+    this.renderEntityPlates(ctx, renderState.entities, viewport.scale);
+
+    // 8. EffectsManager particles, shockwaves, floating texts, celebration banner
     this.particles.renderParticles(ctx, effects.getParticles());
     this.renderShockwaves(ctx, effects);
     this.particles.renderFloatingTexts(ctx, effects.getFloatingTexts());
-
-    // 8. Underwater HUD
-    this.renderUnderwaterHud(ctx, renderState);
 
     const celebration = effects.getCelebration();
     this.particles.renderCelebrationBanner(ctx, celebration.banner, celebration.timer);
@@ -125,83 +144,128 @@ export class DeepDiveRenderer implements IGameRenderer {
     depthMeters: number,
     reducedMotion: boolean
   ): void {
+    const w = ENGINE_CONSTANTS.ARENA_WIDTH;
+    const h = ENGINE_CONSTANTS.ARENA_HEIGHT;
     const zone = DEEP_DIVE_ZONES[zoneId];
-    const grad = ctx.createLinearGradient(0, 0, 0, ENGINE_CONSTANTS.ARENA_HEIGHT);
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, zone.waterTop);
     grad.addColorStop(1, zone.waterBottom);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, ENGINE_CONSTANTS.ARENA_WIDTH, ENGINE_CONSTANTS.ARENA_HEIGHT);
+    ctx.fillRect(0, 0, w, h);
 
     // Subtle deep-water atmospheric vignette
-    const depthVignette = ctx.createLinearGradient(0, 0, 0, ENGINE_CONSTANTS.ARENA_HEIGHT);
+    const depthVignette = ctx.createLinearGradient(0, 0, 0, h);
     depthVignette.addColorStop(0, 'rgba(4, 8, 18, 0.08)');
-    depthVignette.addColorStop(1, 'rgba(4, 8, 18, 0.34)');
+    depthVignette.addColorStop(1, 'rgba(4, 8, 18, 0.36)');
     ctx.fillStyle = depthVignette;
-    ctx.fillRect(0, 0, ENGINE_CONSTANTS.ARENA_WIDTH, ENGINE_CONSTANTS.ARENA_HEIGHT);
+    ctx.fillRect(0, 0, w, h);
 
-    // Volumetric light shafts
+    // Gentle sunlit caustics fading into twilight navy
     if (zone.lightShaftAlpha > 0) {
       ctx.save();
-      ctx.globalAlpha = zone.lightShaftAlpha * 0.78;
+      ctx.globalAlpha = zone.lightShaftAlpha * 0.65;
       ctx.fillStyle = zone.accentColor;
-      const sway = reducedMotion ? 0 : Math.sin(this.animTime * 0.6) * 22;
+      const sway = reducedMotion ? 0 : Math.sin(this.animTime * 0.55) * 18;
       for (let i = 0; i < 4; i++) {
         const topX = 140 + i * 230 + sway;
         ctx.beginPath();
         ctx.moveTo(topX, 0);
-        ctx.lineTo(topX + 70, 0);
-        ctx.lineTo(topX + 185, ENGINE_CONSTANTS.ARENA_HEIGHT);
-        ctx.lineTo(topX + 45, ENGINE_CONSTANTS.ARENA_HEIGHT);
+        ctx.lineTo(topX + 64, 0);
+        ctx.lineTo(topX + 175, h);
+        ctx.lineTo(topX + 45, h);
         ctx.closePath();
         ctx.fill();
       }
       ctx.restore();
     }
 
-    // Bioluminescent spores in abyss
+    // Bioluminescent motes in abyss
     if (zoneId === 'BIOLUMINESCENT_ABYSS' && !reducedMotion) {
       ctx.save();
       for (let i = 0; i < 14; i++) {
-        const sx = ((i * 193 + this.animTime * 18) % ENGINE_CONSTANTS.ARENA_WIDTH);
-        const sy = 100 + ((i * 71) % 520);
-        const pulse = 0.25 + 0.35 * Math.sin(this.animTime * 2.5 + i);
+        const sx = (i * 193 + this.animTime * 16) % w;
+        const sy = 100 + ((i * 71) % 510);
+        const pulse = 0.2 + 0.3 * Math.sin(this.animTime * 2.2 + i);
         ctx.globalAlpha = pulse;
         ctx.fillStyle = i % 2 === 0 ? '#3db8aa' : '#7c86db';
         ctx.beginPath();
-        ctx.arc(sx, sy, 2.4, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
 
-    // Seafloor / trench ridge silhouette
+    // Plane 1 (far trench ridge)
     ctx.save();
-    ctx.fillStyle = 'rgba(4, 8, 18, 0.74)';
-    const scroll = reducedMotion ? 0 : (depthMeters * 0.8) % 200;
+    ctx.fillStyle = 'rgba(7, 15, 32, 0.45)';
+    const farScroll = reducedMotion ? 0 : (depthMeters * 0.3) % 240;
     ctx.beginPath();
-    ctx.moveTo(0, ENGINE_CONSTANTS.ARENA_HEIGHT);
-    for (let x = -40; x <= ENGINE_CONSTANTS.ARENA_WIDTH + 80; x += 80) {
-      const h = 38 + Math.sin((x + scroll) * 0.025) * 18;
-      ctx.lineTo(x, ENGINE_CONSTANTS.ARENA_HEIGHT - h);
+    ctx.moveTo(0, h);
+    for (let x = -40; x <= w + 80; x += 80) {
+      const ridgeH = 92 + Math.sin((x + farScroll) * 0.018) * 24;
+      ctx.lineTo(x, h - ridgeH);
     }
-    ctx.lineTo(ENGINE_CONSTANTS.ARENA_WIDTH, ENGINE_CONSTANTS.ARENA_HEIGHT);
+    ctx.lineTo(w, h);
     ctx.closePath();
     ctx.fill();
+
+    // Plane 2 (mid-ground hydrothermal rock formations)
+    ctx.fillStyle = 'rgba(5, 11, 24, 0.65)';
+    const midScroll = reducedMotion ? 0 : (depthMeters * 0.55) % 220;
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let x = -40; x <= w + 80; x += 70) {
+      const ridgeH = 66 + Math.cos((x + midScroll) * 0.024) * 16;
+      ctx.lineTo(x, h - ridgeH);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Plane 3 (foreground grounded rocky seabed at y = 638+)
+    ctx.fillStyle = '#060c18';
+    const nearScroll = reducedMotion ? 0 : (depthMeters * 0.9) % 200;
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let x = -40; x <= w + 80; x += 60) {
+      const topY = 642 + Math.sin((x + nearScroll) * 0.032) * 10;
+      ctx.lineTo(x, topY);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let x = -40; x <= w + 80; x += 60) {
+      const topY = 642 + Math.sin((x + nearScroll) * 0.032) * 10;
+      if (x === -40) ctx.moveTo(x, topY);
+      else ctx.lineTo(x, topY);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 
   private renderBubbles(ctx: CanvasRenderingContext2D, zoneId: DeepDiveZoneId): void {
     ctx.save();
-    ctx.strokeStyle =
-      zoneId === 'BIOLUMINESCENT_ABYSS'
-        ? 'rgba(61, 184, 170, 0.30)'
-        : 'rgba(165, 210, 235, 0.28)';
-    ctx.lineWidth = 1.2;
     for (let i = 0; i < this.bubbles.length; i++) {
       const b = this.bubbles[i]!;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      if (b.isMarineSnow) {
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.24)';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle =
+          zoneId === 'BIOLUMINESCENT_ABYSS'
+            ? 'rgba(61, 184, 170, 0.30)'
+            : 'rgba(165, 210, 235, 0.28)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -235,50 +299,74 @@ export class DeepDiveRenderer implements IGameRenderer {
     ctx.translate(sub.x, sub.y);
     ctx.rotate(sub.pitchRad);
 
-    // Headlight beam cone
+    // Volumetric dual floodlight cone
     if (sub.headlightActive) {
-      const beamGrad = ctx.createLinearGradient(28, 0, 270, 0);
-      beamGrad.addColorStop(0, 'rgba(186, 230, 253, 0.20)');
+      const beamGrad = ctx.createLinearGradient(28, 0, 290, 0);
+      beamGrad.addColorStop(0, 'rgba(186, 230, 253, 0.22)');
       beamGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
       ctx.fillStyle = beamGrad;
       ctx.beginPath();
-      ctx.moveTo(28, -4);
-      ctx.lineTo(270, -74);
-      ctx.lineTo(270, 74);
-      ctx.lineTo(28, 4);
+      ctx.moveTo(28, -8);
+      ctx.lineTo(290, -82);
+      ctx.lineTo(290, 20);
+      ctx.lineTo(28, -1);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(28, 1);
+      ctx.lineTo(290, -20);
+      ctx.lineTo(290, 82);
+      ctx.lineTo(28, 8);
       ctx.closePath();
       ctx.fill();
     }
 
     // Shield aura
     if (sub.shieldActive) {
+      ctx.save();
+      if (typeof ctx.scale === 'function') {
+        ctx.scale(1.3, 0.85);
+      }
       ctx.strokeStyle = ARCADE_COLORS.emerald;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.2;
       ctx.globalAlpha = 0.72;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 44, 28, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
 
-    // Propeller blades
+    // Propeller blades & shroud
     const propScale = reducedMotion ? 0.8 : Math.abs(Math.sin(sub.propellerPhase));
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(-40, -11 * propScale - 2, 7, 22 * propScale + 4);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-42, -12 * propScale - 2, 7, 24 * propScale + 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-37, -11, 5, 22);
 
-    // Main hull body
-    ctx.fillStyle = sub.damageFlashTimerSec > 0 ? ARCADE_COLORS.rose : '#d9a441';
-    ctx.strokeStyle = '#0b1120';
-    ctx.lineWidth = 2;
+    // Sleek research bathyscaphe hull (zero solid pink flash)
+    ctx.save();
+    if (typeof ctx.scale === 'function') {
+      ctx.scale(1.65, 0.92);
+    }
+    ctx.fillStyle = '#d9a441';
+    ctx.strokeStyle = sub.damageFlashTimerSec > 0 ? '#fb7185' : '#0b1120';
+    ctx.lineWidth = sub.damageFlashTimerSec > 0 ? 2.4 : 1.8;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 34, 19, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
+    // Trim stripe
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-26, 2, 50, 4);
 
     // Conning tower
     ctx.fillStyle = '#b88428';
     ctx.fillRect(-10, -27, 18, 10);
-    ctx.strokeRect(-10, -27, 18, 10);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-8, -25, 4, 4);
 
     // Viewport dome
     ctx.fillStyle = ARCADE_COLORS.cyan;
@@ -289,16 +377,40 @@ export class DeepDiveRenderer implements IGameRenderer {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
+    // Localized hit sparks + subtle rim pulse instead of solid pink flash
+    if (sub.damageFlashTimerSec > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.14, (sub.damageFlashTimerSec / 0.25) * 0.14);
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.5;
+      if (typeof ctx.scale === 'function') {
+        ctx.scale(1.75, 1.02);
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(18, -12);
+      ctx.lineTo(30, -22);
+      ctx.moveTo(22, 10);
+      ctx.lineTo(34, 18);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 
-  private renderEntity(ctx: CanvasRenderingContext2D, entity: DeepDiveEntity): void {
+  private renderEntityGeometry(ctx: CanvasRenderingContext2D, entity: DeepDiveEntity): void {
     ctx.save();
 
     switch (entity.kind) {
       case 'SEA_MINE': {
-        // Tether chain
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+        // Seabed anchor chain
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(entity.x, entity.y + entity.radius);
@@ -306,7 +418,7 @@ export class DeepDiveRenderer implements IGameRenderer {
         ctx.stroke();
 
         // Spikes
-        ctx.strokeStyle = ARCADE_COLORS.rose;
+        ctx.strokeStyle = '#64748b';
         ctx.lineWidth = 2.5;
         for (let a = 0; a < 8; a++) {
           const ang = (a * Math.PI) / 4;
@@ -321,43 +433,91 @@ export class DeepDiveRenderer implements IGameRenderer {
           );
           ctx.stroke();
         }
+        // Riveted mine casing
         ctx.fillStyle = '#162032';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(entity.x, entity.y, entity.radius - 3, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
 
-        ctx.fillStyle = '#d95367';
+        ctx.fillStyle = ARCADE_COLORS.rose;
         ctx.beginPath();
-        ctx.arc(entity.x, entity.y, 6, 0, Math.PI * 2);
+        ctx.arc(entity.x, entity.y, 5.5, 0, Math.PI * 2);
         ctx.fill();
         break;
       }
       case 'THERMAL_VENT': {
-        ctx.fillStyle = '#d97b43';
-        ctx.globalAlpha = 0.72;
+        // Grounded basalt chimney extending smoothly to seabed (y >= 660)
+        const baseBottom = Math.max(665, ENGINE_CONSTANTS.ARENA_HEIGHT);
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2);
+        ctx.moveTo(entity.x - 14, entity.y);
+        ctx.lineTo(entity.x + 14, entity.y);
+        ctx.lineTo(entity.x + 28, baseBottom);
+        ctx.lineTo(entity.x - 28, baseBottom);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Magma vent core & warm rising plume
+        ctx.fillStyle = '#d97b43';
+        ctx.beginPath();
+        ctx.arc(entity.x, entity.y, 11, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#e8d274';
         ctx.beginPath();
-        ctx.arc(entity.x, entity.y, entity.radius * 0.45, 0, Math.PI * 2);
+        ctx.arc(entity.x, entity.y, 5, 0, Math.PI * 2);
         ctx.fill();
         break;
       }
       case 'CREATURE': {
         const isLeviathan = entity.creatureVariant === 'LEVIATHAN';
-        ctx.fillStyle = isLeviathan ? '#8660c9' : '#c93b5b';
+        ctx.save();
+        ctx.translate(entity.x, entity.y);
+        ctx.fillStyle = isLeviathan ? '#6d28d9' : '#9f1239';
+        ctx.strokeStyle = isLeviathan ? '#a78bfa' : '#fb7185';
+        ctx.lineWidth = 1.5;
+
+        // Articulated body + tail fin
         ctx.beginPath();
-        ctx.ellipse(entity.x, entity.y, entity.radius + 6, entity.radius * 0.65, 0, 0, Math.PI * 2);
+        ctx.moveTo(-entity.radius - 6, 0);
+        ctx.lineTo(-4, -entity.radius * 0.6);
+        ctx.lineTo(entity.radius + 10, -4);
+        ctx.lineTo(entity.radius + 16, -entity.radius * 0.55);
+        ctx.lineTo(entity.radius + 16, entity.radius * 0.55);
+        ctx.lineTo(entity.radius + 10, 4);
+        ctx.lineTo(-4, entity.radius * 0.6);
+        ctx.closePath();
         ctx.fill();
-        // Glowing lure/eye
+        ctx.stroke();
+
+        if (!isLeviathan) {
+          // Angler esca lure stalk
+          ctx.strokeStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.moveTo(-entity.radius * 0.5, -entity.radius * 0.45);
+          ctx.lineTo(-entity.radius - 10, -entity.radius * 0.7);
+          ctx.stroke();
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(-entity.radius - 10, -entity.radius * 0.7, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Eye
         ctx.fillStyle = '#e8d274';
         ctx.beginPath();
-        ctx.arc(entity.x - entity.radius * 0.5, entity.y - 3, 4, 0, Math.PI * 2);
+        ctx.arc(-entity.radius * 0.45, -3, 3.5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
         break;
       }
       case 'OXYGEN_POD': {
+        // Pressurized O2 tank with valve
         ctx.fillStyle = '#0f766e';
         ctx.strokeStyle = '#4fc3b5';
         ctx.lineWidth = 2;
@@ -365,26 +525,30 @@ export class DeepDiveRenderer implements IGameRenderer {
         ctx.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(entity.x - 5, entity.y - entity.radius - 5, 10, 5);
 
         ctx.fillStyle = ARCADE_COLORS.white;
-        ctx.font = '800 11px "Cascadia Code", Consolas, monospace';
+        ctx.font = '800 11px "Cascadia Mono", Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('O2', entity.x, entity.y);
         break;
       }
       case 'TREASURE_CHEST': {
-        ctx.fillStyle = '#b45309';
-        ctx.strokeStyle = ARCADE_COLORS.amber;
-        ctx.lineWidth = 2;
-        ctx.fillRect(entity.x - 20, entity.y - 14, 40, 28);
-        ctx.strokeRect(entity.x - 20, entity.y - 14, 40, 28);
+        // Brass-bound treasure chest
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(entity.x - 20, entity.y - 12, 40, 26);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(entity.x - 20, entity.y - 14, 40, 8);
         ctx.fillStyle = ARCADE_COLORS.amber;
+        ctx.fillRect(entity.x - 14, entity.y - 14, 4, 28);
+        ctx.fillRect(entity.x + 10, entity.y - 14, 4, 28);
         ctx.fillRect(entity.x - 4, entity.y - 4, 8, 8);
         break;
       }
       case 'POWER_UP': {
-        ctx.fillStyle = '#5b3aa8';
+        ctx.fillStyle = '#4c1d95';
         ctx.strokeStyle = '#c084fc';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -392,7 +556,7 @@ export class DeepDiveRenderer implements IGameRenderer {
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = ARCADE_COLORS.white;
-        ctx.font = '800 12px "Cascadia Code", Consolas, monospace';
+        ctx.font = '800 12px "Cascadia Mono", Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('+', entity.x, entity.y);
@@ -405,7 +569,7 @@ export class DeepDiveRenderer implements IGameRenderer {
         ctx.beginPath();
         ctx.arc(entity.x, entity.y, entity.radius, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = 'rgba(56, 198, 217, 0.18)';
+        ctx.fillStyle = 'rgba(56, 198, 217, 0.16)';
         ctx.fill();
         break;
       }
@@ -420,48 +584,90 @@ export class DeepDiveRenderer implements IGameRenderer {
       ctx.stroke();
     }
 
-    // Word / prompt badge above entity
-    this.renderPromptBadge(ctx, entity);
-
     ctx.restore();
   }
 
-  private renderPromptBadge(ctx: CanvasRenderingContext2D, entity: DeepDiveEntity): void {
-    const prompt = entity.prompt;
-    const typed = prompt.slice(0, entity.typedIndex);
-    const remaining = prompt.slice(entity.typedIndex);
-
-    ctx.font = '700 14px "Cascadia Code", Consolas, monospace';
-    const totalWidth = ctx.measureText(prompt).width;
-    const boxW = totalWidth + 16;
-    const boxH = 24;
-    const bx = entity.x - boxW / 2;
-    const by = entity.y - entity.radius - 32;
-
-    ctx.fillStyle = entity.locked ? 'rgba(7, 10, 18, 0.94)' : 'rgba(7, 10, 18, 0.86)';
-    ctx.strokeStyle = entity.locked
-      ? '#3db8aa'
-      : entity.kind === 'OXYGEN_POD'
-        ? '#4fc3b5'
-        : entity.kind === 'TREASURE_CHEST'
-          ? ARCADE_COLORS.amber
-          : 'rgba(148, 163, 184, 0.45)';
-    ctx.lineWidth = entity.locked ? 2 : 1;
-    ctx.fillRect(bx, by, boxW, boxH);
-    ctx.strokeRect(bx, by, boxW, boxH);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const textX = bx + 8;
-    const textY = by + boxH / 2;
-
-    if (typed.length > 0) {
-      ctx.fillStyle = ARCADE_COLORS.emerald;
-      ctx.fillText(typed, textX, textY);
+  private renderEntityPlates(
+    ctx: CanvasRenderingContext2D,
+    entities: readonly DeepDiveEntity[],
+    viewportScale: number
+  ): void {
+    if (entities.length === 0) {
+      return;
     }
-    const typedWidth = ctx.measureText(typed).width;
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(remaining, textX + typedWidth, textY);
+
+    const layoutInputs = entities.map((entity) => {
+      const baseFontSize = entity.locked ? 18 : 15;
+      const measured = this.plateRenderer.measurePlateSize(
+        ctx,
+        entity.prompt,
+        baseFontSize,
+        viewportScale
+      );
+      return {
+        id: entity.id,
+        anchorX: entity.x,
+        anchorY: entity.y - entity.radius - 26,
+        width: measured.width,
+        height: measured.height,
+        locked: entity.locked,
+      };
+    });
+
+    const resolved = resolveLabelPositions(layoutInputs, {
+      iterations: 10,
+      minX: 16,
+      maxX: 984,
+      minY: 72,
+      maxY: 645,
+      gap: 6,
+      skipOffscreenRight: true,
+    });
+
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i]!;
+      const pos = resolved[i];
+      if (!pos || pos.skippedOffscreen) {
+        continue;
+      }
+
+      const accent =
+        entity.kind === 'OXYGEN_POD'
+          ? '#4fc3b5'
+          : entity.kind === 'TREASURE_CHEST'
+            ? ARCADE_COLORS.amber
+            : entity.kind === 'POWER_UP'
+              ? '#c084fc'
+              : entity.kind === 'SEA_MINE' || entity.kind === 'THERMAL_VENT' || entity.kind === 'CREATURE'
+                ? ARCADE_COLORS.rose
+                : ARCADE_COLORS.cyan;
+
+      const badgeText =
+        entity.kind === 'OXYGEN_POD'
+          ? '+O2'
+          : entity.kind === 'TREASURE_CHEST'
+            ? 'BONUS'
+            : entity.kind === 'POWER_UP'
+              ? 'PWR'
+              : undefined;
+
+      this.plateRenderer.renderPlate(ctx, {
+        x: pos.x,
+        y: pos.y,
+        anchorX: entity.x,
+        anchorY: entity.y,
+        word: entity.prompt,
+        typedIndex: entity.typedIndex,
+        accentColor: accent,
+        isLocked: entity.locked,
+        isMistake: false,
+        badgeText,
+        badgeColor: accent,
+        baseFontSize: entity.locked ? 18 : 15,
+        viewportScale,
+        displacedDist: pos.displacedDist,
+      });
+    }
   }
 
   private renderProjectiles(
@@ -501,53 +707,6 @@ export class DeepDiveRenderer implements IGameRenderer {
       ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  private renderUnderwaterHud(
-    ctx: CanvasRenderingContext2D,
-    renderState: Extract<GameSpecificRenderState, { gameId: 'deep-dive' }>
-  ): void {
-    const { snapshot, depthMeters, oxygenPct, hullPct, treasuresCollected, zone } = renderState;
-    const zoneLabel = DEEP_DIVE_ZONES[zone].label;
-    const lowOxygen = oxygenPct <= DEEP_DIVE_CONSTANTS.LOW_OXYGEN_THRESHOLD_PCT;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(5, 9, 18, 0.86)';
-    ctx.fillRect(16, 14, ENGINE_CONSTANTS.ARENA_WIDTH - 32, 54);
-    ctx.strokeStyle = lowOxygen ? ARCADE_COLORS.rose : 'rgba(56, 198, 217, 0.28)';
-    ctx.lineWidth = lowOxygen ? 2 : 1;
-    ctx.strokeRect(16, 14, ENGINE_CONSTANTS.ARENA_WIDTH - 32, 54);
-
-    ctx.font = '700 13px "Cascadia Code", Consolas, monospace';
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-
-    // DEPTH
-    ctx.fillStyle = '#56b8d9';
-    ctx.fillText(`DEPTH ${Math.round(depthMeters)}m (${zoneLabel})`, 30, 41);
-
-    // O2 %
-    ctx.fillStyle = lowOxygen ? ARCADE_COLORS.rose : '#4fc3b5';
-    ctx.fillText(
-      `O2 ${Math.round(oxygenPct)}%${lowOxygen ? ' !LOW!' : ''}`,
-      340,
-      41
-    );
-
-    // HULL %
-    ctx.fillStyle = hullPct <= 30 ? ARCADE_COLORS.rose : ARCADE_COLORS.amber;
-    ctx.fillText(`HULL ${Math.round(hullPct)}%`, 515, 41);
-
-    // TREASURE
-    ctx.fillStyle = '#e5c454';
-    ctx.fillText(`TREASURE ${treasuresCollected}`, 655, 41);
-
-    // COMBO & SCORE
-    ctx.textAlign = 'right';
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(`x${snapshot.combo} | ${snapshot.score}`, ENGINE_CONSTANTS.ARENA_WIDTH - 30, 41);
-
     ctx.restore();
   }
 }

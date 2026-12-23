@@ -21,7 +21,7 @@ export function RacerHud({
       <header className="arena-hud-top">
         <div className="hud-stat">
           <span className="hud-label">POSITION</span>
-          <span className="hud-value hud-orange">{rank}/6</span>
+          <span className="hud-value hud-orange">{rank}/5</span>
         </div>
         <div className="hud-stat">
           <span className="hud-label">SPEED</span>

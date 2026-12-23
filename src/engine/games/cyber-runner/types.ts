@@ -64,11 +64,11 @@ export const RUNNER_BIOMES: readonly RunnerBiomeDefinition[] = [
     id: 'CORE_MAINFRAME',
     name: 'Core Mainframe',
     minDistanceMeters: 900,
-    skyTop: '#130716',
-    skyBottom: '#2b0b1e',
-    skylineColor: '#3b0724',
-    gridColor: '#4ade80',
-    accentColor: '#fb7185',
+    skyTop: '#080c16',
+    skyBottom: '#131b2e',
+    skylineColor: '#1a243d',
+    gridColor: '#38bdf8',
+    accentColor: '#f59e0b',
   },
 ] as const;
 

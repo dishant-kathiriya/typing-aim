@@ -5,6 +5,8 @@ export interface RendererOptions {
   screenShake: boolean;
   reducedMotion: boolean;
   personalBestScore: number;
+  showComboPopups?: boolean;
+  calmEffectsMode?: boolean;
 }
 
 export interface Particle {

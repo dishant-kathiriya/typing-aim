@@ -124,7 +124,7 @@ describe('appReducer navigation, 5-game selection, 9-category content, results, 
     expect(state.lastResult?.score).toBe(950);
     expect(state.lastResult?.gameId).toBe('typing-racer');
     expect(state.newRecordFlags.score).toBe(true);
-    expect(state.records.quickPlay.bestScore).toBe(950);
+    expect(state.records.quickPlay.bestScore).toBe(0);
     expect(state.records.byGame['typing-racer'].bestScore).toBe(950);
     expect(state.records.byGame['typing-racer'].bestTopSpeedKmh).toBe(280);
     expect(state.contentMastery['prog-syntax'].promptsCompleted).toBe(18);
@@ -233,6 +233,73 @@ describe('appReducer navigation, 5-game selection, 9-category content, results, 
 
     state = appReducer(state, { type: 'SET_HOST_VISIBILITY', visible: false });
     expect(state.hostVisible).toBe(false);
+  });
+
+  it('merges DEFAULT_USER_SETTINGS on STATE_SYNC, uses lastRunByGame on START_MODE, and guards 0-word accuracy', () => {
+    let state = createInitialAppState({
+      lastRunByGame: {
+        'deep-dive': {
+          mode: 'WAVE_CHALLENGE',
+          contentCategory: 'prog-terminology',
+          durationSec: 120,
+          targetWave: 8,
+          difficulty: 'HARD',
+        },
+      },
+    });
+
+    // START_MODE consults lastRunByGame[gameId] and supports explicit contentCategory override
+    state = appReducer(state, {
+      type: 'START_MODE',
+      mode: 'ENDLESS',
+      gameId: 'deep-dive',
+      contentCategory: 'pro-vocab',
+    });
+    expect(state.runConfig.mode).toBe('ENDLESS');
+    expect(state.runConfig.contentCategory).toBe('pro-vocab');
+    expect(state.runConfig.durationSec).toBe(120);
+    expect(state.runConfig.targetWave).toBe(8);
+    expect(state.runConfig.difficulty).toBe('HARD');
+
+    // STATE_SYNC merges DEFAULT_USER_SETTINGS when partial v1/v2 settings arrive
+    const partialSettings = { ...DEFAULT_USER_SETTINGS } as Record<string, unknown>;
+    delete partialSettings.calmEffectsMode;
+    state = appReducer(state, {
+      type: 'STATE_SYNC',
+      payload: {
+        profile: state.profile,
+        settings: partialSettings as typeof DEFAULT_USER_SETTINGS,
+        records: state.records,
+        recentSessions: [],
+      },
+    });
+    expect(state.settings.calmEffectsMode).toBe(false);
+    expect(state.settings.screenShake).toBe(false);
+
+    // 0-word session does not pollute bestAccuracy
+    state = appReducer(state, {
+      type: 'COMPLETE_SESSION',
+      result: {
+        gameId: 'space-survival',
+        contentCategory: 'mixed',
+        mode: 'WAVE_CHALLENGE',
+        outcome: 'HULL_DESTROYED',
+        score: 0,
+        netWpm: 0,
+        rawWpm: 0,
+        netCpm: 0,
+        accuracy: 100,
+        maxCombo: 0,
+        wordsDestroyed: 0,
+        targetsMissed: 1,
+        mistakes: 0,
+        avgReactionMs: null,
+        durationSec: 10,
+        timestamp: 2000,
+      },
+    });
+    expect(state.records.byGame['space-survival'].bestAccuracy).toBe(0);
+    expect(state.newRecordFlags.accuracy).toBe(false);
   });
 });
 

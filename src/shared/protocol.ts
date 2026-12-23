@@ -8,6 +8,9 @@ import {
   type DifficultySetting,
   type GameId,
   type GameMode,
+  type HudDensity,
+  type KeystrokeSoundProfile,
+  type LastGameRunPreset,
   type NewRecordFlags,
   type PersonalRecords,
   type PlayerProfile,
@@ -27,7 +30,8 @@ export type WebviewToExtensionMessage =
   | { type: 'UPDATE_SETTINGS'; payload: UserSettings }
   | { type: 'SAVE_SETTINGS'; payload: UserSettings }
   | { type: 'RESET_RECORDS'; payload?: { scope: ResetScope } }
-  | { type: 'EXPORT_DATA' };
+  | { type: 'EXPORT_DATA' }
+  | { type: 'OPEN_EXTERNAL_URL'; payload: { url: string } };
 
 export type ExtensionToWebviewMessage =
   | {
@@ -75,6 +79,7 @@ export type ExtensionToWebviewMessage =
       payload: {
         mode: GameMode;
         gameId?: GameId;
+        contentCategory?: ContentCategory;
       };
     };
 
@@ -103,7 +108,78 @@ function isDifficultySetting(value: unknown): value is DifficultySetting {
 }
 
 function isArcadeTheme(value: unknown): value is ArcadeTheme {
-  return value === 'neon-arcade' || value === 'cyber-violet' || value === 'solar-flare';
+  return (
+    value === 'neon-arcade' ||
+    value === 'cyber-violet' ||
+    value === 'solar-flare' ||
+    value === 'vscode-adaptive'
+  );
+}
+
+function isKeystrokeSoundProfile(value: unknown): value is KeystrokeSoundProfile {
+  return value === 'tactile' || value === 'arcade' || value === 'off';
+}
+
+function isHudDensity(value: unknown): value is HudDensity {
+  return value === 'compact' || value === 'standard';
+}
+
+function isLastGameRunPreset(value: unknown): value is LastGameRunPreset {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (
+    value.trackId !== undefined &&
+    (typeof value.trackId !== 'string' || value.trackId.length === 0 || value.trackId.length > 64)
+  ) {
+    return false;
+  }
+  if (
+    value.environmentId !== undefined &&
+    (typeof value.environmentId !== 'string' ||
+      value.environmentId.length === 0 ||
+      value.environmentId.length > 64)
+  ) {
+    return false;
+  }
+  return (
+    isGameMode(value.mode) &&
+    isContentCategory(value.contentCategory) &&
+    isFiniteRange(value.durationSec, 15, 600) &&
+    isFiniteRange(value.targetWave, 1, 20) &&
+    isDifficultySetting(value.difficulty)
+  );
+}
+
+function isLastRunByGame(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (!isGameId(key)) {
+      return false;
+    }
+    const entry = value[key];
+    if (entry !== undefined && !isLastGameRunPreset(entry)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSafeExternalUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) {
+    return false;
+  }
+  if (!value.startsWith('https://')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function isGameMode(value: unknown): value is GameMode {
@@ -204,6 +280,20 @@ export function isUserSettings(value: unknown): value is UserSettings {
     return false;
   }
 
+  // Optional v3.1 fields (absent in v1/v2 payloads, validated if present)
+  if (value.calmEffectsMode !== undefined && typeof value.calmEffectsMode !== 'boolean') {
+    return false;
+  }
+  if (value.keystrokeSound !== undefined && !isKeystrokeSoundProfile(value.keystrokeSound)) {
+    return false;
+  }
+  if (value.hudDensity !== undefined && !isHudDensity(value.hudDensity)) {
+    return false;
+  }
+  if (value.lastRunByGame !== undefined && !isLastRunByGame(value.lastRunByGame)) {
+    return false;
+  }
+
   return true;
 }
 
@@ -265,6 +355,8 @@ export function isWebviewMessage(value: unknown): value is WebviewToExtensionMes
       return isUserSettings(value.payload);
     case 'SAVE_SESSION':
       return isSessionResult(value.payload);
+    case 'OPEN_EXTERNAL_URL':
+      return isRecord(value.payload) && isSafeExternalUrl(value.payload.url);
     default:
       return false;
   }

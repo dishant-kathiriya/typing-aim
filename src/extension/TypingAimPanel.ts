@@ -106,7 +106,7 @@ export class TypingAimPanel {
     delegate: PanelHostDelegate,
     initialMode?: GameMode
   ): void {
-    const column = vscode.ViewColumn.One;
+    const column = vscode.ViewColumn.Active ?? vscode.ViewColumn.One;
 
     if (TypingAimPanel.currentPanel) {
       TypingAimPanel.currentPanel.panel.reveal(column);

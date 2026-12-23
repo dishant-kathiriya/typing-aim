@@ -411,14 +411,16 @@ export class DeepDiveController implements IGameController {
           typedIndex: outcome.target.typedIndex,
         });
 
-        // Steer submarine smoothly toward locked target and fire sonar tracer
+        // Steer submarine smoothly toward locked target and emit sonar ring only on lock / completion
         this.submarine.steerToward(outcome.target.y);
-        this.spawnSonarRing(
-          this.submarine.getX() + 34,
-          this.submarine.getY(),
-          outcome.completed ? 120 : 65,
-          outcome.completed ? '#2dd4bf' : '#38bdf8'
-        );
+        if (outcome.lockedNow || outcome.completed) {
+          this.spawnSonarRing(
+            this.submarine.getX() + 34,
+            this.submarine.getY(),
+            outcome.completed ? 120 : 65,
+            outcome.completed ? '#2dd4bf' : '#38bdf8'
+          );
+        }
 
         const projectile = this.projectileManager.spawn({
           kind: outcome.completed ? 'EMP' : 'SONAR',

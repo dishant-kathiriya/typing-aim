@@ -470,6 +470,7 @@ export class TypingRacerController implements IGameController {
       multiplier: this.scoreManager.getMultiplier(),
       shield: Math.round(this.physics.getHull()),
       maxShield: VehiclePhysics.MAX_HULL,
+      hullPct: Math.round(this.physics.getHull()),
       lives: this.stateManager.getLives(),
       maxLives: this.stateManager.getMaxLives(),
       wordsDestroyed: this.sessionManager.getWordsDestroyed(),

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "typing-aim-sponsor",
+    "title": "Support Typing Aim",
+    "subtitle": "100% offline, zero-telemetry VS Code typing cockpit. Help fund future updates.",
+    "badge": "SUPPORT",
+    "ctaLabel": "Buy Me a Coffee",
+    "url": "https://buymeacoffee.com/dishnat"
+  },
+  {
+    "id": "typing-aim-docs",
+    "title": "Typing Aim Field Manual",
+    "subtitle": "Keyboard-first drills, WPM benchmarks & developer syntax guides.",
+    "badge": "FEATURED",
+    "ctaLabel": "Read Guide",
+    "url": "https://github.com/dishant-kathiriya/typing-aim#readme"
+  }
+]

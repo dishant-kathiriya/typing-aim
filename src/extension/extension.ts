@@ -83,6 +83,10 @@ export function activate(
           });
           break;
         }
+        case 'OPEN_EXTERNAL_URL': {
+          void vscode.env.openExternal(vscode.Uri.parse(message.payload.url));
+          break;
+        }
         default:
           break;
       }

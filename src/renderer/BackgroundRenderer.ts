@@ -4,7 +4,6 @@ import type { Star } from './types';
 
 export class BackgroundRenderer {
   private readonly stars: Star[] = [];
-  private gridOffset = 0;
 
   constructor(starCount = 72) {
     // Deterministic seeded-like distribution so background renders cleanly on frame 1
@@ -27,7 +26,6 @@ export class BackgroundRenderer {
     if (reducedMotion || dt <= 0) {
       return;
     }
-    this.gridOffset = (this.gridOffset + dt * 24) % 48;
 
     for (let i = 0; i < this.stars.length; i++) {
       const s = this.stars[i];
@@ -42,45 +40,35 @@ export class BackgroundRenderer {
     }
   }
 
+  public renderBackdrop(
+    ctx: CanvasRenderingContext2D,
+    widthPx: number,
+    heightPx: number
+  ): void {
+    // Exosphere-to-stratosphere horizon gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, heightPx);
+    grad.addColorStop(0, '#040711');
+    grad.addColorStop(0.62, '#0a1224');
+    grad.addColorStop(1, '#111f3d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, widthPx, heightPx);
+  }
+
   public render(ctx: CanvasRenderingContext2D, reducedMotion: boolean): void {
     const w = ENGINE_CONSTANTS.ARENA_WIDTH;
     const h = ENGINE_CONSTANTS.ARENA_HEIGHT;
 
-    // Deep navy-charcoal space gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, ARCADE_COLORS.bgDeep);
-    grad.addColorStop(0.65, ARCADE_COLORS.bgNavy);
-    grad.addColorStop(1, '#130f26');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    this.renderBackdrop(ctx, w, h);
 
-    // Subtle electric purple nebula glow near the bottom defense zone
-    const glow = ctx.createRadialGradient(w / 2, h * 0.92, 20, w / 2, h * 0.92, 460);
-    glow.addColorStop(0, 'rgba(168, 85, 247, 0.16)');
-    glow.addColorStop(0.6, 'rgba(34, 211, 238, 0.05)');
-    glow.addColorStop(1, 'rgba(6, 9, 19, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
-
-    // Lightweight cyber-grid
-    ctx.save();
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.05)';
-    ctx.lineWidth = 1;
-    const step = 48;
-    for (let x = 0; x <= w; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
+    // Subtle upper-atmosphere horizon glow
+    if (typeof ctx.createRadialGradient === 'function') {
+      const glow = ctx.createRadialGradient(w / 2, h * 0.96, 30, w / 2, h * 0.96, 520);
+      glow.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
+      glow.addColorStop(0.55, 'rgba(30, 64, 175, 0.06)');
+      glow.addColorStop(1, 'rgba(4, 7, 17, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w, h);
     }
-    const yStart = reducedMotion ? 0 : this.gridOffset;
-    for (let y = yStart; y <= h; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    ctx.restore();
 
     // Parallax stars
     for (let i = 0; i < this.stars.length; i++) {
@@ -96,5 +84,32 @@ export class BackgroundRenderer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Subtle curved planetary limb arc (y = 590..700)
+    ctx.save();
+    ctx.fillStyle = '#091224';
+    ctx.beginPath();
+    ctx.arc(w / 2, 1520, 920, Math.PI * 1.28, Math.PI * 1.72);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(w / 2, 1520, 920, Math.PI * 1.32, Math.PI * 1.68);
+    ctx.stroke();
+
+    // Faint 3% tactical rangefinder arcs centered on the orbital defense battery
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.03)';
+    ctx.lineWidth = 1;
+    const turretY = ENGINE_CONSTANTS.DEFENSE_LINE_Y;
+    for (const radius of [180, 320, 460]) {
+      ctx.beginPath();
+      ctx.arc(w / 2, turretY, radius, Math.PI * 1.06, Math.PI * 1.94);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 }

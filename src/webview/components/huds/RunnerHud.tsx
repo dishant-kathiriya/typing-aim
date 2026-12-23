@@ -23,7 +23,7 @@ export function RunnerHud({
         </div>
         <div className="hud-stat">
           <span className="hud-label">SPEED</span>
-          <span className="hud-value hud-cyan">{snap?.multiplier.toFixed(1) ?? '1.0'}x</span>
+          <span className="hud-value hud-cyan">{Math.round(snap?.speedKmh ?? 0)} km/h</span>
         </div>
         <div className="hud-stat">
           <span className="hud-label">WPM</span>
@@ -60,7 +60,9 @@ export function RunnerHud({
 
           <div className="side-card">
             <span className="hud-label">COMBO</span>
-            <span className="hud-value hud-purple">{snap?.combo ?? 0}</span>
+            <span className="hud-value hud-purple">
+              {snap?.combo ?? 0} <small>({snap?.multiplier.toFixed(1) ?? '1.0'}x)</small>
+            </span>
           </div>
 
           {snap?.activePowerUps && snap.activePowerUps.length > 0 && (

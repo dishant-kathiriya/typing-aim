@@ -5,6 +5,10 @@ import type { EngineEvent, HudSnapshot, TargetEntity } from '../engine/types';
 import type { FloatingText, LaserBeam, Particle, RendererOptions, Shockwave } from './types';
 
 export const MAX_PARTICLES = 200;
+export const MAX_FLOATING_TEXTS = 6;
+const MAX_SHAKE_PX = 3.5;
+const MAX_SHAKE_DURATION_SEC = 0.18;
+const MIN_FLOATING_TEXT_DY = 20;
 const TURRET_X = ENGINE_CONSTANTS.ARENA_WIDTH / 2;
 const TURRET_Y = ENGINE_CONSTANTS.DEFENSE_LINE_Y;
 
@@ -29,6 +33,7 @@ export class EffectsManager {
 
   private options: RendererOptions;
   private shakeIntensity = 0;
+  private shakeTimer = 0;
   private shakeOffsetX = 0;
   private shakeOffsetY = 0;
   private shieldWarningTimer = 0;
@@ -45,6 +50,8 @@ export class EffectsManager {
       screenShake: options.screenShake ?? true,
       reducedMotion: options.reducedMotion ?? false,
       personalBestScore: options.personalBestScore ?? 0,
+      showComboPopups: options.showComboPopups ?? true,
+      calmEffectsMode: options.calmEffectsMode ?? false,
     };
 
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -123,7 +130,7 @@ export class EffectsManager {
         this.spawnBurst(
           event.projectile.startX,
           event.projectile.startY,
-          3,
+          2,
           event.projectile.color,
           80,
           0.18
@@ -139,7 +146,7 @@ export class EffectsManager {
               : hit.kind === 'PLASMA'
                 ? ARCADE_COLORS.purple
                 : ARCADE_COLORS.cyan;
-        this.spawnBurst(hit.x, hit.y, hit.splashRadius > 0 ? 12 : 6, color, 140, 0.35);
+        this.spawnBurst(hit.x, hit.y, hit.splashRadius > 0 ? 6 : 3, color, 140, 0.35);
         if (hit.splashRadius > 0) {
           this.spawnShockwave(hit.x, hit.y, hit.splashRadius, color, 0.32);
         }
@@ -150,7 +157,6 @@ export class EffectsManager {
         this.triggerCelebration(`${def.label.toUpperCase()}!`);
         if (event.powerUpId === 'EMP_BLAST') {
           this.spawnShockwave(TURRET_X, TURRET_Y - 14, 520, def.accentColor, 0.55);
-          this.triggerShake(8);
         }
         break;
       }
@@ -170,16 +176,15 @@ export class EffectsManager {
         break;
       case 'RACER_NITRO_ACTIVATED':
         this.triggerCelebration('NITRO SURGE!');
-        this.spawnBurst(500, 610, 16, ARCADE_COLORS.cyan, 210, 0.45);
-        this.triggerShake(5);
+        this.spawnBurst(500, 610, 7, ARCADE_COLORS.cyan, 210, 0.45);
         break;
       case 'RACER_COLLISION':
         if (event.shielded) {
           this.triggerCelebration('SHIELD ABSORBED!');
           this.spawnShockwave(500, 588, 120, ARCADE_COLORS.emerald, 0.35);
         } else {
-          this.triggerShake(9);
-          this.spawnBurst(500, 588, 18, ARCADE_COLORS.rose, 220, 0.5);
+          this.triggerShake(3.5);
+          this.spawnBurst(500, 588, 8, ARCADE_COLORS.rose, 220, 0.5);
         }
         break;
       case 'RACER_OVERTAKE':
@@ -210,7 +215,8 @@ export class EffectsManager {
             : event.target.kind === 'FAST'
               ? ARCADE_COLORS.orange
               : ARCADE_COLORS.lime;
-        this.spawnBurst(event.target.x, event.target.y, 18, burstColor, 190, 0.55);
+        const sparkCount = snapshot.gameId === 'cyber-runner' ? 4 : 8;
+        this.spawnBurst(event.target.x, event.target.y, sparkCount, burstColor, 190, 0.55);
         const label = event.perfect
           ? `+${event.pointsAwarded} PERFECT`
           : `+${event.pointsAwarded}`;
@@ -222,7 +228,6 @@ export class EffectsManager {
           0.95,
           1.0
         );
-        this.triggerShake(event.target.kind === 'BONUS' ? 7 : 4.5);
 
         if (snapshot.combo > 0 && snapshot.combo % 10 === 0) {
           this.triggerCelebration(`COMBO x${snapshot.combo}!`);
@@ -252,7 +257,7 @@ export class EffectsManager {
         if (event.shielded) {
           this.spawnFloatingText(175, 310, 'SHIELDED!', ARCADE_COLORS.emerald, 0.9, 1.0);
         } else {
-          this.triggerShake(8);
+          this.triggerShake(3.2);
           this.spawnFloatingText(
             175,
             310,
@@ -273,7 +278,6 @@ export class EffectsManager {
         this.triggerCelebration(`${event.label.toUpperCase()}!`);
         if (event.abilityId === 'EMP_NOVA') {
           this.spawnShockwave(500, 370, 340, ARCADE_COLORS.purple, 0.55);
-          this.triggerShake(7);
         }
         break;
       case 'SPACE_WEAPON_UPGRADED':
@@ -286,15 +290,14 @@ export class EffectsManager {
         if (event.evaded) {
           this.spawnFloatingText(500, 315, 'EVADED!', ARCADE_COLORS.cyan, 0.85, 1.0);
         } else if (event.shieldAbsorbed) {
-          this.triggerShake(5);
           this.spawnFloatingText(500, 315, `-${Math.round(event.damagePct)}% SHIELD`, ARCADE_COLORS.amber, 0.85, 1.0);
         } else {
-          this.triggerShake(9);
+          this.triggerShake(3.5);
           this.spawnFloatingText(500, 315, 'HULL HIT!', ARCADE_COLORS.rose, 0.95, 1.05);
         }
         break;
       case 'SPACE_ASTEROID_SPLIT':
-        this.spawnBurst(event.x, event.y, 12, ARCADE_COLORS.orange, 170, 0.45);
+        this.spawnBurst(event.x, event.y, 6, ARCADE_COLORS.orange, 170, 0.45);
         break;
       case 'RUNNER_ACTION_TRIGGERED': {
         const actionColor =
@@ -305,7 +308,7 @@ export class EffectsManager {
               : event.action === 'RAIL'
                 ? ARCADE_COLORS.lime
                 : ARCADE_COLORS.purple;
-        this.spawnBurst(180, 515, 10, actionColor, 165, 0.35);
+        this.spawnBurst(180, 515, 4, actionColor, 165, 0.35);
         this.spawnFloatingText(180, 460, event.action, actionColor, 0.85, 1.0);
         break;
       }
@@ -314,13 +317,13 @@ export class EffectsManager {
           this.spawnFloatingText(180, 450, 'PHASE CLOAK!', ARCADE_COLORS.emerald, 0.9, 1.0);
           this.spawnShockwave(180, 510, 110, ARCADE_COLORS.emerald, 0.3);
         } else {
-          this.triggerShake(9);
-          this.spawnBurst(180, 510, 16, ARCADE_COLORS.rose, 200, 0.45);
+          this.triggerShake(3.5);
+          this.spawnBurst(180, 510, 7, ARCADE_COLORS.rose, 200, 0.45);
           this.spawnFloatingText(180, 450, '-1 INTEGRITY', ARCADE_COLORS.rose, 0.95, 1.05);
         }
         break;
       case 'RUNNER_STUMBLE':
-        this.spawnBurst(180, 520, 6, ARCADE_COLORS.amber, 120, 0.25);
+        this.spawnBurst(180, 520, 3, ARCADE_COLORS.amber, 120, 0.25);
         break;
       case 'RUNNER_BIOME_CHANGED':
         this.triggerCelebration(`${event.biomeName.toUpperCase()} (${event.distanceMeters}m)!`);
@@ -357,14 +360,13 @@ export class EffectsManager {
         if (target) {
           this.aimTurretAt(target.x, target.y);
           this.spawnLaser(target.x, target.y, ARCADE_COLORS.cyan, 0.11, 2.2);
-          this.spawnBurst(target.x, target.y, 4, ARCADE_COLORS.lime, 90, 0.25);
+          this.spawnBurst(target.x, target.y, 2, ARCADE_COLORS.lime, 90, 0.25);
         }
         break;
       }
       case 'KEY_MISTAKE':
         this.mistakeTargetId = event.targetId;
-        this.mistakeFlashTimer = 0.22;
-        this.triggerShake(4);
+        this.mistakeFlashTimer = 0.18;
         break;
       case 'TARGET_DESTROYED': {
         this.aimTurretAt(event.target.x, event.target.y);
@@ -380,7 +382,7 @@ export class EffectsManager {
             : event.target.kind === 'FAST'
               ? ARCADE_COLORS.orange
               : ARCADE_COLORS.lime;
-        this.spawnBurst(event.target.x, event.target.y, 18, burstColor, 190, 0.55);
+        this.spawnBurst(event.target.x, event.target.y, 8, burstColor, 190, 0.55);
 
         const label = event.perfect
           ? `+${event.pointsAwarded} PERFECT`
@@ -393,7 +395,6 @@ export class EffectsManager {
           0.95,
           1.0
         );
-        this.triggerShake(event.target.kind === 'BONUS' ? 7 : 4.5);
 
         if (snapshot.combo > 0 && snapshot.combo % 10 === 0) {
           this.triggerCelebration(`COMBO x${snapshot.combo}!`);
@@ -408,9 +409,9 @@ export class EffectsManager {
         break;
       }
       case 'TARGET_MISSED':
-        this.shieldWarningTimer = 0.5;
-        this.triggerShake(9);
-        this.spawnBurst(event.target.x, TURRET_Y - 6, 12, ARCADE_COLORS.rose, 150, 0.45);
+        this.shieldWarningTimer = 0.2;
+        this.triggerShake(3.2);
+        this.spawnBurst(event.target.x, TURRET_Y - 6, 6, ARCADE_COLORS.rose, 150, 0.45);
         this.spawnFloatingText(
           event.target.x,
           TURRET_Y - 26,
@@ -422,8 +423,7 @@ export class EffectsManager {
         break;
       case 'SESSION_ENDED':
         if (event.result.outcome === 'SHIELD_DEPLETED') {
-          this.shieldWarningTimer = 0.8;
-          this.triggerShake(12);
+          this.shieldWarningTimer = 0.2;
         }
         break;
       default:
@@ -511,13 +511,24 @@ export class EffectsManager {
       }
     }
 
-    // Screen shake decay
-    if (this.shakeIntensity > 0.1 && this.options.screenShake && !this.options.reducedMotion) {
-      this.shakeOffsetX = (Math.random() * 2 - 1) * this.shakeIntensity;
-      this.shakeOffsetY = (Math.random() * 2 - 1) * this.shakeIntensity;
-      this.shakeIntensity *= Math.pow(0.04, dt);
+    // Screen shake decay (<= 3.5px, <= 180ms)
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+    if (
+      this.shakeTimer > 0 &&
+      this.shakeIntensity > 0.05 &&
+      this.options.screenShake &&
+      !this.options.reducedMotion &&
+      !this.options.calmEffectsMode
+    ) {
+      const decay = this.shakeTimer / MAX_SHAKE_DURATION_SEC;
+      const amp = Math.min(MAX_SHAKE_PX, this.shakeIntensity * decay);
+      this.shakeOffsetX = Math.max(-MAX_SHAKE_PX, Math.min(MAX_SHAKE_PX, (Math.random() * 2 - 1) * amp));
+      this.shakeOffsetY = Math.max(-MAX_SHAKE_PX, Math.min(MAX_SHAKE_PX, (Math.random() * 2 - 1) * amp));
     } else {
       this.shakeIntensity = 0;
+      this.shakeTimer = 0;
       this.shakeOffsetX = 0;
       this.shakeOffsetY = 0;
     }
@@ -586,9 +597,27 @@ export class EffectsManager {
     maxLife: number,
     scale: number
   ): void {
+    if (this.options.showComboPopups === false || this.options.calmEffectsMode === true) {
+      return;
+    }
+    if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.floatingTexts.shift();
+    }
+    let adjustedY = y;
+    for (let attempt = 0; attempt < MAX_FLOATING_TEXTS; attempt++) {
+      const conflict = this.floatingTexts.find(
+        (existing) =>
+          Math.abs(existing.x - x) < 80 &&
+          Math.abs(existing.y - adjustedY) < MIN_FLOATING_TEXT_DY
+      );
+      if (!conflict) {
+        break;
+      }
+      adjustedY = conflict.y - MIN_FLOATING_TEXT_DY;
+    }
     this.floatingTexts.push({
       x,
-      y,
+      y: adjustedY,
       vy: -36,
       text,
       color,
@@ -630,6 +659,7 @@ export class EffectsManager {
     this.floatingTexts.length = 0;
     this.shockwaves.length = 0;
     this.shakeIntensity = 0;
+    this.shakeTimer = 0;
     this.shakeOffsetX = 0;
     this.shakeOffsetY = 0;
     this.shieldWarningTimer = 0;
@@ -646,13 +676,21 @@ export class EffectsManager {
   }
 
   private triggerShake(intensity: number): void {
-    if (this.options.screenShake && !this.options.reducedMotion) {
-      this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    if (
+      this.options.screenShake &&
+      !this.options.reducedMotion &&
+      !this.options.calmEffectsMode
+    ) {
+      this.shakeIntensity = Math.min(MAX_SHAKE_PX, Math.max(this.shakeIntensity, intensity));
+      this.shakeTimer = MAX_SHAKE_DURATION_SEC;
     }
   }
 
   private triggerCelebration(text: string): void {
+    if (this.options.calmEffectsMode === true || this.options.showComboPopups === false) {
+      return;
+    }
     this.celebrationBanner = text;
-    this.celebrationTimer = 1.6;
+    this.celebrationTimer = 1.1;
   }
 }

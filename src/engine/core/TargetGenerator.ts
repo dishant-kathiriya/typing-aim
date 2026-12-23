@@ -77,31 +77,33 @@ export class TargetGenerator {
     wordLength: number,
     rng: RandomGenerator
   ): number {
-    const minX = Math.max(
-      ENGINE_CONSTANTS.TARGET_MARGIN_X,
-      Math.min(260, wordLength * 6 + 32)
-    );
+    const pillHalfWidth = Math.max(40, (wordLength * 10 + 36) / 2);
+    const minX = Math.max(ENGINE_CONSTANTS.TARGET_MARGIN_X, pillHalfWidth + 16);
     const maxX = ENGINE_CONSTANTS.ARENA_WIDTH - minX;
     const span = Math.max(40, maxX - minX);
 
     let bestX = minX + rng.next() * span;
-    let bestMinDist = -1;
+    let bestMinClearance = -Infinity;
 
-    // Sample a few candidate X coordinates to minimize horizontal crowding near the top
-    for (let attempt = 0; attempt < 5; attempt++) {
+    // Sample candidate X coordinates to enforce >= 18px horizontal clearance in y < 240
+    for (let attempt = 0; attempt < 12; attempt++) {
       const candidate = minX + rng.next() * span;
-      let nearestDist = Infinity;
+      let minClearance = Infinity;
       for (const t of activeTargets) {
-        if (t.y < 180) {
-          const dist = Math.abs(t.x - candidate);
-          if (dist < nearestDist) {
-            nearestDist = dist;
+        if (t.y < 240) {
+          const tHalfWidth = Math.max(40, (t.word.length * 10 + 36) / 2);
+          const clearance = Math.abs(t.x - candidate) - (pillHalfWidth + tHalfWidth);
+          if (clearance < minClearance) {
+            minClearance = clearance;
           }
         }
       }
-      if (nearestDist > bestMinDist) {
-        bestMinDist = nearestDist;
+      if (minClearance > bestMinClearance) {
+        bestMinClearance = minClearance;
         bestX = candidate;
+      }
+      if (minClearance >= 48) {
+        break;
       }
     }
 

@@ -1,5 +1,6 @@
 import { ENGINE_CONSTANTS } from '../engine/constants';
 import { ARCADE_COLORS } from './EffectsManager';
+import { drawMockSafeRoundedRect, MONOSPACE_FONT_STACK } from './TargetPlateRenderer';
 import type { FloatingText, Particle } from './types';
 
 export class ParticleRenderer {
@@ -31,7 +32,7 @@ export class ParticleRenderer {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 14px "Cascadia Code", Consolas, monospace';
+    ctx.font = `700 13px ${MONOSPACE_FONT_STACK}`;
 
     for (let i = 0; i < texts.length; i++) {
       const ft = texts[i];
@@ -41,8 +42,6 @@ export class ParticleRenderer {
       const alpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
       ctx.globalAlpha = alpha;
       ctx.fillStyle = ft.color;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = 6;
       ctx.fillText(ft.text, ft.x, ft.y);
     }
     ctx.restore();
@@ -57,15 +56,32 @@ export class ParticleRenderer {
       return;
     }
     ctx.save();
-    const alpha = Math.min(1, timer * 1.5);
+    const duration = 1.1;
+    const progress = Math.max(0, Math.min(1, timer / duration));
+    const easeOut = 1 - Math.pow(1 - progress, 2);
+    const alpha = Math.min(1, easeOut * 1.4);
+
+    const cx = ENGINE_CONSTANTS.ARENA_WIDTH / 2;
+    const cy = 18;
+    const pillH = 26;
+    ctx.font = `700 12px ${MONOSPACE_FONT_STACK}`;
+    const textW = ctx.measureText(banner).width;
+    const pillW = Math.max(120, textW + 28);
+    const left = cx - pillW / 2;
+    const top = cy - pillH / 2;
+
     ctx.globalAlpha = alpha;
+    ctx.fillStyle = 'rgba(11, 18, 32, 0.92)';
+    ctx.strokeStyle = ARCADE_COLORS.amber;
+    ctx.lineWidth = 1.25;
+    drawMockSafeRoundedRect(ctx, left, top, pillW, pillH, 13);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillStyle = ARCADE_COLORS.amber;
-    ctx.shadowColor = ARCADE_COLORS.purple;
-    ctx.shadowBlur = 16;
-    ctx.fillText(banner, ENGINE_CONSTANTS.ARENA_WIDTH / 2, 74);
+    ctx.fillText(banner, cx, cy);
     ctx.restore();
   }
 }

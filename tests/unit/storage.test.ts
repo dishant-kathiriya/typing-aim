@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STORAGE_KEYS, XP_CONFIG } from '../../src/extension/storage/StorageKeys';
-import { migrateStorage } from '../../src/extension/storage/StorageMigration';
+import { migrateStorage, sanitizeSettings } from '../../src/extension/storage/StorageMigration';
 import {
   calculateLevelFromXp,
   calendarDayDiff,
@@ -652,5 +652,50 @@ describe('Phase 2A: v2 -> v3 migration, per-game records & settings sync', () =>
     expect(dup.data.profile.xp).toBe(xpAfterFirst);
     expect(dup.newAchievements).toEqual([]);
     expect(dup.data.achievements).toHaveLength(achCountAfterFirst);
+  });
+
+  it('sanitizes v3.1 settings, screenShake default false, and lastRunByGame safely', () => {
+    expect(DEFAULT_USER_SETTINGS.screenShake).toBe(false);
+    expect(DEFAULT_USER_SETTINGS.calmEffectsMode).toBe(false);
+    expect(DEFAULT_USER_SETTINGS.keystrokeSound).toBe('tactile');
+    expect(DEFAULT_USER_SETTINGS.hudDensity).toBe('compact');
+
+    const maliciousLastRun = JSON.parse(
+      '{"__proto__":{"polluted":true},"unknown-game":{"mode":"QUICK_PLAY"},"typing-racer":{"mode":"NEVER_STOP","contentCategory":"invalid-cat","durationSec":9999,"targetWave":0,"difficulty":"EXPERT","trackId":"alpine-circuit"},"cyber-runner":{"mode":"TIME_ATTACK","contentCategory":"prog-syntax","durationSec":5,"targetWave":25,"difficulty":"BAD"}}'
+    );
+
+    const sanitized = sanitizeSettings({
+      theme: 'vscode-adaptive',
+      calmEffectsMode: true,
+      keystrokeSound: 'invalid-sound',
+      hudDensity: 'standard',
+      lastRunByGame: maliciousLastRun,
+    });
+
+    expect(sanitized.theme).toBe('vscode-adaptive');
+    expect(sanitized.screenShake).toBe(false);
+    expect(sanitized.calmEffectsMode).toBe(true);
+    expect(sanitized.keystrokeSound).toBe('tactile');
+    expect(sanitized.hudDensity).toBe('standard');
+    expect(Object.keys(sanitized.lastRunByGame).sort()).toEqual(['cyber-runner', 'typing-racer']);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // Unsupported mode NEVER_STOP on typing-racer falls back to defaultMode QUICK_PLAY
+    expect(sanitized.lastRunByGame['typing-racer']).toEqual({
+      mode: 'QUICK_PLAY',
+      contentCategory: 'mixed',
+      durationSec: 600,
+      targetWave: 1,
+      difficulty: 'EXPERT',
+      trackId: 'alpine-circuit',
+    });
+
+    expect(sanitized.lastRunByGame['cyber-runner']).toEqual({
+      mode: 'TIME_ATTACK',
+      contentCategory: 'prog-syntax',
+      durationSec: 15,
+      targetWave: 20,
+      difficulty: 'NORMAL',
+    });
   });
 });

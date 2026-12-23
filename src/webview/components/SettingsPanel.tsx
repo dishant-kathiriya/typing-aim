@@ -4,14 +4,14 @@ import {
   ALL_CONTENT_CATEGORIES,
   ALL_GAME_IDS,
   contentCategoryToWordPack,
-  wordPackToContentCategory,
   type ArcadeTheme,
   type ContentCategory,
   type DifficultySetting,
   type GameId,
+  type HudDensity,
+  type KeystrokeSoundProfile,
   type ResetScope,
   type UserSettings,
-  type WordPack,
 } from '../../shared/types';
 import { CONTENT_CATEGORY_META } from '../contentCatalog';
 
@@ -22,6 +22,7 @@ export interface SettingsPanelProps {
   onReset: () => void;
   onExportData: () => void;
   onResetScope: (scope: ResetScope) => void;
+  onTestSound?: () => void;
 }
 
 const DIFFICULTIES: DifficultySetting[] = [
@@ -33,17 +34,42 @@ const DIFFICULTIES: DifficultySetting[] = [
   'ADAPTIVE',
 ];
 
-const THEMES: { id: ArcadeTheme; label: string }[] = [
-  { id: 'neon-arcade', label: 'Neon Arcade' },
-  { id: 'cyber-violet', label: 'Cyber Violet' },
-  { id: 'solar-flare', label: 'Solar Flare' },
+const THEMES: { id: ArcadeTheme; label: string; subtitle: string; swatch: string }[] = [
+  {
+    id: 'vscode-adaptive',
+    label: 'VS Code Adaptive',
+    subtitle: 'Matches active Light / Dark / HC editor theme',
+    swatch: 'linear-gradient(135deg, #0ea5e9 0%, #334155 100%)',
+  },
+  {
+    id: 'neon-arcade',
+    label: 'Studio Dark',
+    subtitle: 'High-contrast cyan & slate cockpit',
+    swatch: 'linear-gradient(135deg, #0a0d14 0%, #22d3ee 100%)',
+  },
+  {
+    id: 'cyber-violet',
+    label: 'Midnight Slate',
+    subtitle: 'Calm indigo & violet studio palette',
+    swatch: 'linear-gradient(135deg, #0b0914 0%, #a78bfa 100%)',
+  },
+  {
+    id: 'solar-flare',
+    label: 'Warm Amber',
+    subtitle: 'Low-glare warm amber on charcoal',
+    swatch: 'linear-gradient(135deg, #100d0b 0%, #f59e0b 100%)',
+  },
 ];
 
-const WORD_PACKS: { id: WordPack; label: string }[] = [
-  { id: 'mixed', label: 'Mixed (Words + Dev + Sentences)' },
-  { id: 'standard', label: 'Standard English' },
-  { id: 'developer', label: 'Developer Terms' },
-  { id: 'sentences', label: 'Sentences & Phrases' },
+const KEYSTROKE_PROFILES: { id: KeystrokeSoundProfile; label: string }[] = [
+  { id: 'tactile', label: 'Tactile (Soft Mechanical)' },
+  { id: 'arcade', label: 'Arcade (Synth Pulse)' },
+  { id: 'off', label: 'Off (Silent Keys)' },
+];
+
+const HUD_DENSITIES: { id: HudDensity; label: string }[] = [
+  { id: 'compact', label: 'Compact (Max Canvas Stage)' },
+  { id: 'standard', label: 'Standard (With Side Rail)' },
 ];
 
 const RESET_SCOPES: { scope: ResetScope; label: string }[] = [
@@ -60,11 +86,24 @@ export function SettingsPanel({
   onReset,
   onExportData,
   onResetScope,
+  onTestSound,
 }: SettingsPanelProps) {
   const [confirmScope, setConfirmScope] = useState<ResetScope | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const update = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
     onChange({ ...settings, [key]: value });
+  };
+
+  const handleCopyJson = async () => {
+    if (!lastExportJson) return;
+    try {
+      await navigator.clipboard?.writeText(lastExportJson);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
   };
 
   return (
@@ -78,6 +117,19 @@ export function SettingsPanel({
             checked={settings.soundEnabled}
             onChange={(e) => update('soundEnabled', e.target.checked)}
           />
+        </label>
+        <label className="setting-row">
+          <span>Keystroke Audio</span>
+          <select
+            value={settings.keystrokeSound}
+            onChange={(e) => update('keystrokeSound', e.target.value as KeystrokeSoundProfile)}
+          >
+            {KEYSTROKE_PROFILES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="setting-row">
           <span>Background Music</span>
@@ -97,6 +149,16 @@ export function SettingsPanel({
             onChange={(e) => update('masterVolume', Number(e.target.value) / 100)}
           />
         </label>
+        <div className="setting-row">
+          <span>Audio Preview</span>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            onClick={() => onTestSound?.()}
+          >
+            Test Sound
+          </button>
+        </div>
       </div>
 
       <div className="settings-group">
@@ -148,21 +210,14 @@ export function SettingsPanel({
           </select>
         </label>
         <label className="setting-row">
-          <span>Legacy Word Pack</span>
+          <span>HUD Density</span>
           <select
-            value={settings.wordPack}
-            onChange={(e) => {
-              const pack = e.target.value as WordPack;
-              onChange({
-                ...settings,
-                wordPack: pack,
-                defaultContentCategory: wordPackToContentCategory(pack),
-              });
-            }}
+            value={settings.hudDensity}
+            onChange={(e) => update('hudDensity', e.target.value as HudDensity)}
           >
-            {WORD_PACKS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
+            {HUD_DENSITIES.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
               </option>
             ))}
           </select>
@@ -195,18 +250,38 @@ export function SettingsPanel({
 
       <div className="settings-group">
         <h3>Visuals &amp; Accessibility</h3>
+        <div className="setting-stack">
+          <span className="hud-label">THEME PALETTE</span>
+          <div className="theme-swatches-grid" role="radiogroup" aria-label="Theme">
+            {THEMES.map((t) => {
+              const active = settings.theme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  data-theme-id={t.id}
+                  className={`theme-swatch-card ${active ? 'theme-swatch-active' : ''}`}
+                  onClick={() => update('theme', t.id)}
+                >
+                  <span className="theme-swatch-preview" style={{ background: t.swatch }} />
+                  <span className="theme-swatch-meta">
+                    <strong>{t.label}</strong>
+                    <span>{t.subtitle}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <label className="setting-row">
-          <span>Theme</span>
-          <select
-            value={settings.theme}
-            onChange={(e) => update('theme', e.target.value as ArcadeTheme)}
-          >
-            {THEMES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+          <span>Calm Cockpit Mode (Suppresses Popups &amp; Shake)</span>
+          <input
+            type="checkbox"
+            checked={settings.calmEffectsMode}
+            onChange={(e) => update('calmEffectsMode', e.target.checked)}
+          />
         </label>
         <label className="setting-row">
           <span>Visual Effects (Lasers &amp; Particles)</span>
@@ -240,6 +315,11 @@ export function SettingsPanel({
           <button type="button" className="btn-secondary" onClick={onExportData}>
             Export Progress (JSON)
           </button>
+          {lastExportJson && (
+            <button type="button" className="btn-secondary" onClick={handleCopyJson}>
+              {copied ? 'Copied!' : 'Copy JSON'}
+            </button>
+          )}
           <button type="button" className="btn-ghost" onClick={onReset}>
             Reset Settings
           </button>

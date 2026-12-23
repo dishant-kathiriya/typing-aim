@@ -1,5 +1,6 @@
 import { AchievementEngine } from '../../engine/achievements/AchievementEngine';
 import { GAME_METADATA_CATALOG } from '../../engine/registry/GameRegistry';
+import { MAX_RECENT_SESSIONS } from '../../shared/constants';
 import {
   ALL_CONTENT_CATEGORIES,
   DEFAULT_USER_SETTINGS,
@@ -220,7 +221,7 @@ export type AppAction =
   | { type: 'NAVIGATE'; page: LegacyAppPage }
   | { type: 'SELECT_GAME'; gameId: GameId; openConfig?: boolean }
   | { type: 'UPDATE_SELECTION'; patch: Partial<Pick<AppState, 'selectedGameId' | 'selectedMode' | 'selectedContentCategory' | 'selectedTrackId' | 'selectedEnvironmentId'>> }
-  | { type: 'START_MODE'; mode: GameMode; gameId?: GameId }
+  | { type: 'START_MODE'; mode: GameMode; gameId?: GameId; contentCategory?: ContentCategory }
   | { type: 'START_GAME'; config: ArenaRunConfig }
   | { type: 'COMPLETE_SESSION'; result: SessionResult }
   | { type: 'UPDATE_SETTINGS'; settings: UserSettings }
@@ -232,6 +233,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const settings = {
         ...DEFAULT_USER_SETTINGS,
         ...action.payload.settings,
+        lastRunByGame: action.payload.settings.lastRunByGame ?? {},
       };
       const selectedGameId = settings.lastSelectedGame ?? state.selectedGameId;
       const selectedContentCategory =
@@ -281,7 +283,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         profile: action.payload.profile,
-        settings: action.payload.settings,
+        settings: {
+          ...DEFAULT_USER_SETTINGS,
+          ...action.payload.settings,
+          lastRunByGame: action.payload.settings.lastRunByGame ?? {},
+        },
         records: {
           ...action.payload.records,
           byGame: {
@@ -325,23 +331,40 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'START_MODE': {
       const gameId = action.gameId ?? state.selectedGameId ?? state.settings.lastSelectedGame ?? 'typing-arena';
       const meta = GAME_METADATA_CATALOG[gameId];
+      const lastPreset = state.settings.lastRunByGame?.[gameId];
       const resolvedMode = meta.supportedModes.includes(action.mode)
         ? action.mode
-        : meta.defaultMode;
-      const contentCategory = state.selectedContentCategory ?? state.settings.defaultContentCategory;
+        : lastPreset && meta.supportedModes.includes(lastPreset.mode)
+          ? lastPreset.mode
+          : meta.defaultMode;
+      const contentCategory =
+        action.contentCategory ??
+        lastPreset?.contentCategory ??
+        state.selectedContentCategory ??
+        state.settings.defaultContentCategory;
+      const durationSec = lastPreset?.durationSec ?? state.runConfig.durationSec;
+      const targetWave = lastPreset?.targetWave ?? state.runConfig.targetWave;
+      const trackId = lastPreset?.trackId ?? state.selectedTrackId;
+      const environmentId = lastPreset?.environmentId ?? state.selectedEnvironmentId;
+      const difficulty = lastPreset?.difficulty ?? state.settings.difficulty;
       const nextConfig: ArenaRunConfig = {
         ...state.runConfig,
         gameId,
         mode: resolvedMode,
         contentCategory,
-        trackId: state.selectedTrackId,
-        environmentId: state.selectedEnvironmentId,
-        difficulty: state.settings.difficulty,
+        durationSec,
+        targetWave,
+        trackId,
+        environmentId,
+        difficulty,
       };
       return {
         ...state,
         selectedGameId: gameId,
         selectedMode: resolvedMode,
+        selectedContentCategory: contentCategory,
+        selectedTrackId: trackId,
+        selectedEnvironmentId: environmentId,
         runConfig: nextConfig,
         lastXpReward: null,
         newAchievements: [],
@@ -386,36 +409,44 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const prevGame = state.records.byGame[gameId] ?? emptyGameRecords();
 
       const newRecords: NewRecordFlags = {
-        score: r.score > prevGame.bestScore || (prevGame.gamesPlayed === 0 && r.score > prevBucket.bestScore),
-        netWpm: r.netWpm > prevGame.bestNetWpm || (prevGame.gamesPlayed === 0 && r.netWpm > prevBucket.bestNetWpm),
-        accuracy: r.accuracy > prevGame.bestAccuracy || (prevGame.gamesPlayed === 0 && r.accuracy > prevBucket.bestAccuracy),
-        longestCombo:
-          r.maxCombo > prevGame.longestCombo || (prevGame.gamesPlayed === 0 && r.maxCombo > prevBucket.longestCombo),
+        score: r.score > prevGame.bestScore,
+        netWpm: r.netWpm > prevGame.bestNetWpm,
+        accuracy: r.accuracy > prevGame.bestAccuracy && r.wordsDestroyed > 0,
+        longestCombo: r.maxCombo > prevGame.longestCombo,
       };
 
-      const updatedBucket: ModeRecords = {
-        bestScore: Math.max(prevBucket.bestScore, r.score),
-        bestNetWpm: Math.max(prevBucket.bestNetWpm, r.netWpm),
-        bestNetCpm: Math.max(prevBucket.bestNetCpm, r.netCpm),
-        bestAccuracy: Math.max(prevBucket.bestAccuracy, r.accuracy),
-        longestCombo: Math.max(prevBucket.longestCombo, r.maxCombo),
-        longestSurvivalSec: Math.max(prevBucket.longestSurvivalSec, r.durationSec),
-        mostTargetsDestroyed: Math.max(prevBucket.mostTargetsDestroyed, r.wordsDestroyed),
-        fastestReactionMs:
-          r.avgReactionMs !== null
-            ? prevBucket.fastestReactionMs === null
-              ? r.avgReactionMs
-              : Math.min(prevBucket.fastestReactionMs, r.avgReactionMs)
-            : prevBucket.fastestReactionMs,
-        gamesPlayed: prevBucket.gamesPlayed + 1,
-        totalWordsDestroyed: prevBucket.totalWordsDestroyed + r.wordsDestroyed,
-      };
+      const updatedBucket: ModeRecords =
+        gameId === 'typing-arena'
+          ? {
+              bestScore: Math.max(prevBucket.bestScore, r.score),
+              bestNetWpm: Math.max(prevBucket.bestNetWpm, r.netWpm),
+              bestNetCpm: Math.max(prevBucket.bestNetCpm, r.netCpm),
+              bestAccuracy:
+                r.wordsDestroyed > 0
+                  ? Math.max(prevBucket.bestAccuracy, r.accuracy)
+                  : prevBucket.bestAccuracy,
+              longestCombo: Math.max(prevBucket.longestCombo, r.maxCombo),
+              longestSurvivalSec: Math.max(prevBucket.longestSurvivalSec, r.durationSec),
+              mostTargetsDestroyed: Math.max(prevBucket.mostTargetsDestroyed, r.wordsDestroyed),
+              fastestReactionMs:
+                r.avgReactionMs !== null
+                  ? prevBucket.fastestReactionMs === null
+                    ? r.avgReactionMs
+                    : Math.min(prevBucket.fastestReactionMs, r.avgReactionMs)
+                  : prevBucket.fastestReactionMs,
+              gamesPlayed: prevBucket.gamesPlayed + 1,
+              totalWordsDestroyed: prevBucket.totalWordsDestroyed + r.wordsDestroyed,
+            }
+          : prevBucket;
 
       const updatedGame: GameRecords = {
         bestScore: Math.max(prevGame.bestScore, r.score),
         bestNetWpm: Math.max(prevGame.bestNetWpm, r.netWpm),
         bestNetCpm: Math.max(prevGame.bestNetCpm, r.netCpm),
-        bestAccuracy: Math.max(prevGame.bestAccuracy, r.accuracy),
+        bestAccuracy:
+          r.wordsDestroyed > 0
+            ? Math.max(prevGame.bestAccuracy, r.accuracy)
+            : prevGame.bestAccuracy,
         longestCombo: Math.max(prevGame.longestCombo, r.maxCombo),
         longestSurvivalSec: Math.max(prevGame.longestSurvivalSec, r.durationSec),
         mostPromptsCompleted: Math.max(prevGame.mostPromptsCompleted, r.wordsDestroyed),
@@ -452,14 +483,17 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         [contentCategory]: {
           promptsCompleted: prevMastery.promptsCompleted + r.wordsDestroyed,
           bestWpm: Math.max(prevMastery.bestWpm, r.netWpm),
-          bestAccuracy: Math.max(prevMastery.bestAccuracy, r.accuracy),
+          bestAccuracy:
+            r.wordsDestroyed > 0
+              ? Math.max(prevMastery.bestAccuracy, r.accuracy)
+              : prevMastery.bestAccuracy,
           lastPracticedAt: r.timestamp,
         },
       };
 
       const nextRecords: PersonalRecords = {
         ...state.records,
-        [bucketKey]: updatedBucket,
+        ...(gameId === 'typing-arena' ? { [bucketKey]: updatedBucket } : {}),
         byGame: {
           ...state.records.byGame,
           [gameId]: updatedGame,
@@ -510,7 +544,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         contentMastery: nextContentMastery,
         achievements: [...state.achievements, ...unlocked],
         newAchievements: unlocked,
-        recentSessions: [summary, ...state.recentSessions].slice(0, 25),
+        recentSessions: [summary, ...state.recentSessions].slice(0, MAX_RECENT_SESSIONS),
       };
     }
     case 'UPDATE_SETTINGS':

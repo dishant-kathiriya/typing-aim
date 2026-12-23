@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ContentEngine } from '../../engine/content/ContentEngine';
 import { GAME_METADATA_CATALOG } from '../../engine/registry/GameRegistry';
 import type { DifficultyLevel } from '../../engine/types';
@@ -10,8 +10,15 @@ import {
   type UserSettings,
 } from '../../shared/types';
 import { GamePreviewArt } from '../components/GamePreviewArt';
-import { CONTENT_CATEGORY_META, CONTENT_GROUPS, MODE_LABELS } from '../contentCatalog';
+import {
+  CONTENT_CATEGORY_META,
+  CONTENT_GROUPS,
+  MODE_LABELS,
+  SMART_MISSION_PRESETS,
+  type SmartMissionPreset,
+} from '../contentCatalog';
 import type { ArenaRunConfig } from '../stores/appReducer';
+import { isEditableElement, isInteractiveActivationTarget } from '../utils/keyboardShortcuts';
 
 export interface GameConfigPageProps {
   gameId: GameId;
@@ -31,12 +38,13 @@ const TIME_ATTACK_DURATIONS = [15, 30, 60, 120];
 const WAVE_TARGETS = [3, 5, 8];
 
 let sharedPreviewEngine: ContentEngine | null = null;
-function getPreviewContentEngine(): ContentEngine {
+export function getPreviewContentEngine(): ContentEngine {
   if (!sharedPreviewEngine) {
-    sharedPreviewEngine = new ContentEngine({ includeLegacyWords: false });
+    sharedPreviewEngine = new ContentEngine({ includeLegacyWords: true });
   }
   return sharedPreviewEngine;
 }
+
 const DIFFICULTIES: DifficultySetting[] = [
   'BEGINNER',
   'EASY',
@@ -95,11 +103,16 @@ export function GameConfigPage({
   const [difficulty, setDifficulty] = useState<DifficultySetting>(
     initialConfig.difficulty ?? settings.difficulty
   );
+  const [sampleNonce, setSampleNonce] = useState<number>(0);
+
+  const previewEngine = useMemo(() => getPreviewContentEngine(), []);
+  const categoryCounts = useMemo(() => previewEngine.getCategoryCounts(), [previewEngine]);
+  const activeCategoryCount = categoryCounts[contentCategory] ?? 0;
 
   const samplePrompt = useMemo(() => {
-    const engine = getPreviewContentEngine();
     const diffForSample: DifficultyLevel = difficulty === 'ADAPTIVE' ? 'NORMAL' : difficulty;
-    const item = engine.pickPrompt(
+    const seedFraction = ((sampleNonce * 0.37 + 0.25) % 0.99);
+    const item = previewEngine.pickPrompt(
       {
         category: contentCategory,
         preferredKind: 'ANY',
@@ -108,12 +121,12 @@ export function GameConfigPage({
         allowPunctuation: true,
         difficulty: diffForSample,
       },
-      { next: () => 0.25 }
+      { next: () => seedFraction }
     );
     return item.text;
-  }, [contentCategory, difficulty]);
+  }, [previewEngine, contentCategory, difficulty, sampleNonce]);
 
-  const handleLaunch = () => {
+  const handleLaunch = useCallback(() => {
     const durationSec =
       mode === 'TIME_ATTACK'
         ? timeAttackDuration
@@ -130,7 +143,59 @@ export function GameConfigPage({
       environmentId: gameId === 'cyber-runner' ? environmentId : undefined,
       difficulty,
     });
+  }, [
+    mode,
+    timeAttackDuration,
+    quickDuration,
+    onLaunch,
+    gameId,
+    contentCategory,
+    targetWave,
+    trackId,
+    environmentId,
+    difficulty,
+  ]);
+
+  const applyPreset = (preset: SmartMissionPreset) => {
+    const resolvedMode = meta.supportedModes.includes(preset.mode)
+      ? preset.mode
+      : meta.defaultMode;
+    setMode(resolvedMode);
+    setContentCategory(preset.contentCategory);
+    setDifficulty(preset.difficulty);
+    if (resolvedMode === 'TIME_ATTACK') {
+      setTimeAttackDuration(preset.durationSec);
+    } else if (resolvedMode === 'QUICK_PLAY') {
+      setQuickDuration(preset.durationSec);
+    }
+    setTargetWave(preset.targetWave);
   };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isEditableElement(e.target)) {
+        return;
+      }
+      if (e.key === 'Enter') {
+        if (isInteractiveActivationTarget(e.target)) {
+          return;
+        }
+        e.preventDefault();
+        handleLaunch();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onBackToSelect();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        setSampleNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleLaunch, onBackToSelect]);
+
+  const activeTrack = RACER_TRACKS.find((t) => t.id === trackId) ?? RACER_TRACKS[0];
+  const activeBiome = RUNNER_BIOMES.find((b) => b.id === environmentId) ?? RUNNER_BIOMES[0];
 
   return (
     <main className="page-container config-page">
@@ -141,13 +206,44 @@ export function GameConfigPage({
         </div>
         <div className="header-actions">
           <button type="button" className="btn-secondary" onClick={onBackToSelect}>
-            Change Game
+            Change Game (Esc)
           </button>
           <button type="button" className="btn-ghost" onClick={onBackHome}>
             Home
           </button>
         </div>
       </header>
+
+      {/* Sticky Mission Launch Bar */}
+      <div className="config-sticky-bar">
+        <div className="config-sticky-summary">
+          <strong>{meta.title}</strong>
+          <span className="content-pill">{MODE_LABELS[mode].title}</span>
+          <span className="content-pill">{CONTENT_CATEGORY_META[contentCategory].shortLabel}</span>
+          <span className="content-pill">{difficulty}</span>
+        </div>
+        <button type="button" className="btn-primary" onClick={handleLaunch}>
+          Launch Mission (Enter)
+        </button>
+      </div>
+
+      {/* Smart Presets Strip */}
+      <section className="smart-presets-strip" aria-label="Smart mission presets">
+        <span className="hud-label">SMART PRESETS</span>
+        <div className="smart-presets-row">
+          {SMART_MISSION_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className="preset-chip"
+              onClick={() => applyPreset(preset)}
+            >
+              <strong>{preset.label}</strong>
+              <span>{preset.description}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <div className="config-layout">
         <aside className="config-preview-col">
@@ -182,7 +278,9 @@ export function GameConfigPage({
           <div className="config-section">
             <div className="section-head">
               <h3>1. Content Category (9 Offline Tracks)</h3>
-              <span className="hud-label">{CONTENT_CATEGORY_META[contentCategory].group}</span>
+              <span className="hud-label">
+                {CONTENT_CATEGORY_META[contentCategory].group} · {activeCategoryCount} items
+              </span>
             </div>
 
             <div className="content-groups-wrap">
@@ -201,7 +299,7 @@ export function GameConfigPage({
                           onClick={() => setContentCategory(catId)}
                         >
                           <strong>{cat.label}</strong>
-                          <span>{cat.description}</span>
+                          <span className="content-tile-desc">{cat.description}</span>
                         </button>
                       );
                     })}
@@ -211,7 +309,18 @@ export function GameConfigPage({
             </div>
 
             <div className="sample-prompt-box" aria-live="polite">
-              <span className="hud-label">LIVE SAMPLE PROMPT</span>
+              <div className="sample-prompt-head">
+                <span className="hud-label">
+                  LIVE SAMPLE PROMPT ({activeCategoryCount} ITEMS)
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => setSampleNonce((n) => n + 1)}
+                >
+                  Refresh Sample (R)
+                </button>
+              </div>
               <code className="sample-prompt-text">{samplePrompt}</code>
             </div>
           </div>
@@ -311,6 +420,7 @@ export function GameConfigPage({
                     </button>
                   ))}
                 </div>
+                <p className="pill-subtitle">{activeTrack.subtitle}</p>
               </div>
             )}
 
@@ -330,6 +440,7 @@ export function GameConfigPage({
                     </button>
                   ))}
                 </div>
+                <p className="pill-subtitle">{activeBiome.subtitle}</p>
               </div>
             )}
 

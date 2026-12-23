@@ -284,12 +284,6 @@ export class CyberRunnerController implements IGameController {
         shielded: outcome.shielded,
       });
 
-      this.emit({
-        type: 'TARGET_MISSED',
-        target: this.toTargetEntity(obs),
-        shieldDamage: outcome.shielded ? 0 : 20,
-      });
-
       if (outcome.depleted) {
         this.finishSession('SHIELD_DEPLETED', nowMs);
         return;

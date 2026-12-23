@@ -1,5 +1,12 @@
 import { formatHudTime, type GameHudProps } from './HudTypes';
 
+const AMMO_TIER_LABELS: Record<number, string> = {
+  1: 'Pulse I',
+  2: 'Plasma II',
+  3: 'Heavy III',
+  4: 'EMP IV',
+};
+
 export function ArenaHud({
   hud,
   mode,
@@ -83,7 +90,9 @@ export function ArenaHud({
 
           <div className="side-card">
             <span className="hud-label">CANNON TIER</span>
-            <span className="side-badge">{snap?.ammoTier ?? 'PULSE'}</span>
+            <span className="side-badge">
+              {AMMO_TIER_LABELS[snap?.ammoTier ?? 1] ?? 'Pulse I'}
+            </span>
           </div>
 
           {snap?.activePowerUps && snap.activePowerUps.length > 0 && (

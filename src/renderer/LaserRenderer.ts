@@ -15,21 +15,18 @@ export class LaserRenderer {
       }
       const alpha = Math.max(0, Math.min(1, beam.life / beam.maxLife));
 
-      // Outer glow beam
-      ctx.globalAlpha = alpha * 0.85;
+      // Outer beam (zero shadowBlur)
+      ctx.globalAlpha = alpha * 0.45;
       ctx.strokeStyle = beam.color;
-      ctx.shadowColor = beam.color;
-      ctx.shadowBlur = 14;
-      ctx.lineWidth = beam.width * 2.1;
+      ctx.lineWidth = beam.width * 1.8;
       ctx.beginPath();
       ctx.moveTo(beam.startX, beam.startY);
       ctx.lineTo(beam.endX, beam.endY);
       ctx.stroke();
 
-      // Bright white-hot core
+      // Crisp bright core
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = ARCADE_COLORS.white;
-      ctx.shadowBlur = 0;
       ctx.lineWidth = Math.max(1, beam.width * 0.65);
       ctx.beginPath();
       ctx.moveTo(beam.startX, beam.startY);

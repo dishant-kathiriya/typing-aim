@@ -3,7 +3,7 @@ export const STORAGE_SCHEMA_VERSION = 1;
 
 export const QUICK_PLAY_DURATION_SEC = 90;
 export const DEFAULT_MAX_SHIELD = 100;
-export const MAX_RECENT_SESSIONS = 25;
+export const MAX_RECENT_SESSIONS = 50;
 
 export const LOGICAL_ARENA_WIDTH = 1000;
 export const LOGICAL_ARENA_HEIGHT = 700;

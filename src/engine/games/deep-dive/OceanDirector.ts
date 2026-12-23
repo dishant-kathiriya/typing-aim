@@ -185,10 +185,42 @@ export class OceanDirector {
     const x = Number.isFinite(spawnXOverride)
       ? (spawnXOverride as number)
       : DEEP_DIVE_CONSTANTS.SPAWN_X;
-    const baseY =
-      kind === 'THERMAL_VENT'
-        ? 520 + rng.next() * 80
-        : 115 + rng.next() * 470;
+
+    let baseY: number;
+    if (kind === 'THERMAL_VENT') {
+      baseY = 560 + rng.next() * 65; // y in [560, 625] anchored to seabed
+    } else {
+      const corridors = [120, 240, 360, 460, 560] as const;
+      const freeCorridors: number[] = [];
+      let fallbackLane: number = corridors[0];
+      let fallbackMinHoriz = -1;
+
+      for (const laneY of corridors) {
+        let minHoriz = Infinity;
+        for (const existing of this.entities) {
+          if (existing.kind === 'THERMAL_VENT') continue;
+          if (Math.abs(existing.target.y - laneY) < 60) {
+            const dx = Math.abs(existing.target.x - x);
+            if (dx < minHoriz) {
+              minHoriz = dx;
+            }
+          }
+        }
+        if (minHoriz >= 180) {
+          freeCorridors.push(laneY);
+        }
+        if (minHoriz > fallbackMinHoriz) {
+          fallbackMinHoriz = minHoriz;
+          fallbackLane = laneY;
+        }
+      }
+
+      const chosenLane =
+        freeCorridors.length > 0
+          ? freeCorridors[Math.floor(rng.next() * freeCorridors.length) % freeCorridors.length]!
+          : fallbackLane;
+      baseY = Math.max(120, Math.min(560, chosenLane + (rng.next() - 0.5) * 14));
+    }
 
     const baseSpeed = Math.max(38, params.targetSpeed);
     const speedFactor =
@@ -203,7 +235,7 @@ export class OceanDirector {
               : 1.0;
 
     const vx = -(baseSpeed * speedFactor);
-    const vy = kind === 'THERMAL_VENT' ? -12 : 0;
+    const vy = 0;
     const radius =
       kind === 'TREASURE_CHEST'
         ? 24
@@ -247,7 +279,14 @@ export class OceanDirector {
       creatureVariant,
       bobPhase: rng.next() * Math.PI * 2,
       baseY,
-      bobAmplitude: kind === 'TREASURE_CHEST' ? 5 : kind === 'CREATURE' ? 22 : 11,
+      bobAmplitude:
+        kind === 'THERMAL_VENT'
+          ? 0
+          : kind === 'TREASURE_CHEST'
+            ? 5
+            : kind === 'CREATURE'
+              ? 22
+              : 11,
       bobSpeed: kind === 'CREATURE' ? 3.1 : 1.7,
     };
 
@@ -286,12 +325,12 @@ export class OceanDirector {
       entity.target.x += entity.vx * dt * effectiveScale;
       entity.baseY = Math.max(
         95,
-        Math.min(610, entity.baseY + entity.vy * dt * effectiveScale)
+        Math.min(625, entity.baseY + entity.vy * dt * effectiveScale)
       );
       entity.target.y = Math.max(
         85,
         Math.min(
-          620,
+          625,
           entity.baseY + Math.sin(entity.bobPhase) * entity.bobAmplitude
         )
       );

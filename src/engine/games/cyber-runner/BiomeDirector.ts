@@ -143,17 +143,18 @@ export class BiomeDirector {
       biomeChanged = nextBiome;
     }
 
-    // Spawning
+    // Spawning (factor pill width into MIN_OBSTACLE_GAP_PX)
     this.spawnCooldownSec -= dt;
     if (
       this.spawnCooldownSec <= 0 &&
       this.obstacles.length < CYBER_RUNNER_CONSTANTS.MAX_CONCURRENT_OBSTACLES
     ) {
-      const rightmostX = this.obstacles.reduce(
-        (maxX, o) => Math.max(maxX, o.x + o.width),
-        0
-      );
-      if (rightmostX <= CYBER_RUNNER_CONSTANTS.SPAWN_X - CYBER_RUNNER_CONSTANTS.MIN_OBSTACLE_GAP_PX) {
+      const rightmostEdge = this.obstacles.reduce((maxEdge, o) => {
+        const pillHalfW = Math.max(34, (o.prompt.length * 10 + 32) / 2);
+        const obsRight = Math.max(o.x + o.width, o.x + o.width / 2 + pillHalfW);
+        return Math.max(maxEdge, obsRight);
+      }, 0);
+      if (rightmostEdge <= CYBER_RUNNER_CONSTANTS.SPAWN_X - CYBER_RUNNER_CONSTANTS.MIN_OBSTACLE_GAP_PX) {
         this.spawnObstacle(category, difficulty, diffParams, nowMs, rng);
         const cadence = Math.max(0.75, diffParams.spawnIntervalSec * 0.78);
         this.spawnCooldownSec = cadence;
@@ -190,10 +191,10 @@ export class BiomeDirector {
 
     const isRail = kind === 'SKY_RAIL';
     const minLength = isRail
-      ? Math.max(10, diffParams.minWordLength + 4)
+      ? Math.max(10, Math.min(14, diffParams.minWordLength + 4))
       : Math.max(2, Math.min(4, diffParams.minWordLength));
     const maxLength = isRail
-      ? Math.max(18, diffParams.maxWordLength + 12)
+      ? 20
       : Math.max(minLength + 2, Math.min(10, diffParams.maxWordLength));
 
     const item = this.contentEngine.pickPromptSegment(
@@ -209,6 +210,10 @@ export class BiomeDirector {
       rng
     );
 
+    const promptText = isRail && item.text.length > 20
+      ? item.text.slice(0, 20).trimEnd()
+      : item.text;
+
     const powerUpId: PowerUpId | undefined =
       kind === 'POWER_UP'
         ? CYBER_RUNNER_POWERUPS[
@@ -221,7 +226,7 @@ export class BiomeDirector {
     const obstacle: RunnerObstacleInternal = {
       id: this.nextId++,
       kind,
-      prompt: item.text,
+      prompt: promptText,
       typedIndex: 0,
       requiredAction,
       x: overrideX ?? CYBER_RUNNER_CONSTANTS.SPAWN_X,

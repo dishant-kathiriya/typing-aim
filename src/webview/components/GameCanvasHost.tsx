@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DifficultyLevel } from '../../engine/types';
 import { GameSessionAdapter, type GameHudUiState } from '../../renderer/GameSessionAdapter';
+import { clampDpr } from '../../renderer/ViewportMath';
 import {
   wordPackToContentCategory,
   type ContentCategory,
   type GameId,
   type GameMode,
+  type HudDensity,
+  type KeystrokeSoundProfile,
   type SessionResult,
   type WordPack,
 } from '../../shared/types';
@@ -31,8 +34,14 @@ export interface GameCanvasHostProps {
   visualEffects: boolean;
   screenShake: boolean;
   reducedMotion: boolean;
+  showComboPopups?: boolean;
+  calmEffectsMode?: boolean;
+  keystrokeSound?: KeystrokeSoundProfile;
   keyboardVisualization: boolean;
   autoPauseOnBlur?: boolean;
+  hudDensity?: HudDensity;
+  soundEnabled?: boolean;
+  onToggleMute?: () => void;
   personalBestScore: number;
   hostVisible: boolean;
   soundManager?: SoundManager;
@@ -53,8 +62,14 @@ export function GameCanvasHost({
   visualEffects,
   screenShake,
   reducedMotion,
+  showComboPopups = true,
+  calmEffectsMode = false,
+  keystrokeSound = 'tactile',
   keyboardVisualization,
   autoPauseOnBlur = true,
+  hudDensity = 'compact',
+  soundEnabled = true,
+  onToggleMute,
   personalBestScore,
   hostVisible,
   soundManager,
@@ -65,12 +80,27 @@ export function GameCanvasHost({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const adapterRef = useRef<GameSessionAdapter | null>(null);
   const [hud, setHud] = useState<GameHudUiState | null>(null);
+  const [stageFocused, setStageFocused] = useState(true);
   const onSessionEndRef = useRef(onSessionEnd);
   onSessionEndRef.current = onSessionEnd;
+  const onToggleMuteRef = useRef(onToggleMute);
+  onToggleMuteRef.current = onToggleMute;
   const soundRef = useRef(soundManager);
   soundRef.current = soundManager;
   const autoPauseRef = useRef(autoPauseOnBlur);
   autoPauseRef.current = autoPauseOnBlur;
+  const personalBestScoreRef = useRef(personalBestScore);
+  personalBestScoreRef.current = personalBestScore;
+  const visualEffectsRef = useRef(visualEffects);
+  visualEffectsRef.current = visualEffects;
+  const screenShakeRef = useRef(screenShake);
+  screenShakeRef.current = screenShake;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const showComboPopupsRef = useRef(showComboPopups);
+  showComboPopupsRef.current = showComboPopups;
+  const calmEffectsModeRef = useRef(calmEffectsMode);
+  calmEffectsModeRef.current = calmEffectsMode;
 
   const resolvedCategory = contentCategory ?? wordPackToContentCategory(wordPack);
 
@@ -84,7 +114,7 @@ export function GameCanvasHost({
     const osReducedMotion =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const effectiveReducedMotion = reducedMotion || osReducedMotion;
+    const effectiveReducedMotion = reducedMotionRef.current || osReducedMotion;
 
     const registry = createWebviewGameRegistry();
     const controller = registry.acquireController(gameId, {
@@ -108,7 +138,7 @@ export function GameCanvasHost({
 
     const syncCanvasSize = () => {
       const rect = container.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = clampDpr(window.devicePixelRatio);
       const nextW = Math.max(1, Math.floor(rect.width * dpr));
       const nextH = Math.max(1, Math.floor(rect.height * dpr));
       if (canvas.width !== nextW || canvas.height !== nextH) {
@@ -128,10 +158,12 @@ export function GameCanvasHost({
       },
       (nextHud) => setHud(nextHud),
       {
-        visualEffects,
-        screenShake,
+        visualEffects: visualEffectsRef.current,
+        screenShake: screenShakeRef.current,
         reducedMotion: effectiveReducedMotion,
-        personalBestScore,
+        personalBestScore: personalBestScoreRef.current,
+        showComboPopups: showComboPopupsRef.current,
+        calmEffectsMode: calmEffectsModeRef.current,
       }
     );
     adapterRef.current = adapter;
@@ -149,15 +181,34 @@ export function GameCanvasHost({
       adapter.setVisible(!document.hidden);
     };
     const handleBlur = () => {
+      setStageFocused(false);
       if (autoPauseRef.current) {
         adapter.pause();
       }
+    };
+    const handleFocus = () => {
+      setStageFocused(true);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
       const state = controller.getState();
+      if (state === 'PAUSED') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          soundRef.current?.playButton();
+          adapter.resume();
+        } else if (e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          soundRef.current?.playButton();
+          adapter.start();
+        } else if (e.key === 'm' || e.key === 'M') {
+          e.preventDefault();
+          onToggleMuteRef.current?.();
+        }
+        return;
+      }
       if (state !== 'RUNNING') {
         return;
       }
@@ -175,6 +226,7 @@ export function GameCanvasHost({
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('keydown', handleKeyDown);
 
     soundRef.current?.unlock();
@@ -183,6 +235,7 @@ export function GameCanvasHost({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('keydown', handleKeyDown);
       resizeObserver.disconnect();
       unsubEvents();
@@ -191,16 +244,25 @@ export function GameCanvasHost({
       registry.releaseActiveController();
       adapterRef.current = null;
     };
-  }, [gameId, mode, resolvedCategory, durationSec, targetWave, trackId, environmentId, difficulty, personalBestScore]);
+  }, [gameId, mode, resolvedCategory, durationSec, targetWave, trackId, environmentId, difficulty]);
 
   useEffect(() => {
+    const osReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     adapterRef.current?.updateOptions({
       visualEffects,
       screenShake,
-      reducedMotion,
+      reducedMotion: reducedMotion || osReducedMotion,
       personalBestScore,
+      showComboPopups,
+      calmEffectsMode,
     });
-  }, [visualEffects, screenShake, reducedMotion, personalBestScore]);
+  }, [visualEffects, screenShake, reducedMotion, personalBestScore, showComboPopups, calmEffectsMode]);
+
+  useEffect(() => {
+    soundManager?.setKeystrokeSound(keystrokeSound);
+  }, [soundManager, keystrokeSound]);
 
   useEffect(() => {
     if (!hostVisible && !autoPauseOnBlur) {
@@ -231,8 +293,22 @@ export function GameCanvasHost({
   };
 
   const stageContent = (
-    <div className="arena-canvas-wrap" ref={containerRef}>
+    <div
+      className="arena-canvas-wrap"
+      ref={containerRef}
+      tabIndex={-1}
+      onClick={() => {
+        setStageFocused(true);
+        containerRef.current?.focus();
+      }}
+    >
       <canvas ref={canvasRef} className="arena-canvas" />
+
+      {!autoPauseOnBlur && !stageFocused && !isPaused && (
+        <div className="focus-lost-banner" role="status">
+          Focus Lost — Click stage to type
+        </div>
+      )}
 
       {isPaused && (
         <div className="arena-overlay">
@@ -248,7 +324,7 @@ export function GameCanvasHost({
                   adapterRef.current?.resume();
                 }}
               >
-                Resume
+                Resume (Esc)
               </button>
               <button
                 type="button"
@@ -258,8 +334,17 @@ export function GameCanvasHost({
                   adapterRef.current?.start();
                 }}
               >
-                Restart
+                Restart (R)
               </button>
+              {onToggleMute && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onToggleMute()}
+                >
+                  {soundEnabled ? 'Mute SFX (M)' : 'Unmute SFX (M)'}
+                </button>
+              )}
               {mode === 'NEVER_STOP' && (
                 <button
                   type="button"
@@ -301,17 +386,21 @@ export function GameCanvasHost({
     keyboardContent,
   };
 
-  switch (gameId) {
-    case 'typing-racer':
-      return <RacerHud {...commonHudProps} />;
-    case 'deep-dive':
-      return <DeepDiveHud {...commonHudProps} />;
-    case 'space-survival':
-      return <SpaceHud {...commonHudProps} />;
-    case 'cyber-runner':
-      return <RunnerHud {...commonHudProps} />;
-    case 'typing-arena':
-    default:
-      return <ArenaHud {...commonHudProps} />;
-  }
+  const renderedHud = (() => {
+    switch (gameId) {
+      case 'typing-racer':
+        return <RacerHud {...commonHudProps} />;
+      case 'deep-dive':
+        return <DeepDiveHud {...commonHudProps} />;
+      case 'space-survival':
+        return <SpaceHud {...commonHudProps} />;
+      case 'cyber-runner':
+        return <RunnerHud {...commonHudProps} />;
+      case 'typing-arena':
+      default:
+        return <ArenaHud {...commonHudProps} />;
+    }
+  })();
+
+  return <div className={`cockpit-host hud-${hudDensity}`}>{renderedHud}</div>;
 }

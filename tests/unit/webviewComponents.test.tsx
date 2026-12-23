@@ -11,19 +11,26 @@ import {
   type SessionResult,
 } from '../../src/shared/types';
 import { GamePreviewArt } from '../../src/webview/components/GamePreviewArt';
+import { KeyboardVisualizer } from '../../src/webview/components/KeyboardVisualizer';
+import { SponsorBanner } from '../../src/webview/components/SponsorBanner';
 import { ArenaHud } from '../../src/webview/components/huds/ArenaHud';
 import { DeepDiveHud } from '../../src/webview/components/huds/DeepDiveHud';
 import { RacerHud } from '../../src/webview/components/huds/RacerHud';
 import { RunnerHud } from '../../src/webview/components/huds/RunnerHud';
 import { SpaceHud } from '../../src/webview/components/huds/SpaceHud';
 import { CONTENT_CATEGORY_META } from '../../src/webview/contentCatalog';
-import { GameConfigPage } from '../../src/webview/pages/GameConfigPage';
+import { GameConfigPage, getPreviewContentEngine } from '../../src/webview/pages/GameConfigPage';
 import { GameSelectionPage } from '../../src/webview/pages/GameSelectionPage';
 import { HomePage } from '../../src/webview/pages/HomePage';
 import { ProgressPage } from '../../src/webview/pages/ProgressPage';
 import { ResultsPage } from '../../src/webview/pages/ResultsPage';
 import { SettingsPage } from '../../src/webview/pages/SettingsPage';
 import { appReducer, createInitialAppState } from '../../src/webview/stores/appReducer';
+import {
+  isEditableElement,
+  isInteractiveActivationTarget,
+} from '../../src/webview/utils/keyboardShortcuts';
+import sponsorsData from '../../assets/sponsors.json';
 
 const noop = () => {};
 
@@ -50,7 +57,7 @@ function makeSampleSnapshot(gameId: GameHudSnapshot['gameId']): GameHudSnapshot 
     wordsDestroyed: 22,
     mistakes: 2,
     lockedTargetId: 1,
-    ammoTier: 'TWIN',
+    ammoTier: 2,
     activePowerUps: [{ id: 'p1', kind: 'OVERDRIVE', label: 'OVERDRIVE', remainingSec: 4 }],
     speedKmh: 260,
     nitroPct: 75,
@@ -61,9 +68,10 @@ function makeSampleSnapshot(gameId: GameHudSnapshot['gameId']): GameHudSnapshot 
     oxygenPct: 82,
     treasuresCollected: 3,
     shieldPct: 80,
-    weaponUpgrade: 'DUAL_LASER',
-    abilityPrompt: 'EMP',
-    abilityLabel: 'EMP PULSE',
+    weaponUpgrade: 'DUAL_BLASTERS',
+    abilityPrompt: 'emp blast',
+    abilityTypedIndex: 3,
+    abilityLabel: 'EMP Nova',
     distanceMeters: 640,
     integrityPips: 3,
     maxIntegrityPips: 3,
@@ -109,10 +117,11 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
       />
     );
 
-    expect(homeHtml).toContain('TYPING AIM 2.0');
+    expect(homeHtml).toContain('TYPING AIM 3.0');
     expect(homeHtml).toContain('LV. 4');
     expect(homeHtml).toContain('5d Streak');
-    expect(homeHtml).toContain('Quick Play');
+    expect(homeHtml).toContain('Launch');
+    expect(homeHtml).toContain('sponsor-banner');
     for (const gid of ALL_GAME_IDS) {
       expect(homeHtml).toContain(GAME_METADATA_CATALOG[gid].title);
     }
@@ -155,10 +164,13 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
       expect(racerConfigHtml).toContain(CONTENT_CATEGORY_META[cat].label);
     }
     expect(racerConfigHtml).toContain('LIVE SAMPLE PROMPT');
+    expect(racerConfigHtml).toContain('Refresh Sample (R)');
     expect(racerConfigHtml).toContain('Neon City');
     expect(racerConfigHtml).toContain('Desert Highway');
     expect(racerConfigHtml).toContain('Alpine Circuit');
+    expect(racerConfigHtml).toContain('Cybernetic metro straights &amp; nitro arches');
     expect(racerConfigHtml).toContain('Launch Mission');
+    expect(racerConfigHtml).not.toContain('sponsor-banner');
 
     const runnerConfigHtml = renderToStaticMarkup(
       <GameConfigPage
@@ -177,6 +189,7 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
     expect(runnerConfigHtml).toContain('Neon Downtown');
     expect(runnerConfigHtml).toContain('Orbital Skybridge');
     expect(runnerConfigHtml).toContain('Core Mainframe');
+    expect(runnerConfigHtml).toContain('Rooftop billboards &amp; laser gates');
   });
 
   it('renders all 5 distinct game HUDs', () => {
@@ -196,11 +209,48 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
       stageContent: <div className="arena-canvas-wrap" />,
     };
 
-    expect(renderToStaticMarkup(<ArenaHud {...common} hud={makeHud('typing-arena')} />)).toContain('CANNON TIER');
-    expect(renderToStaticMarkup(<RacerHud {...common} hud={makeHud('typing-racer')} />)).toContain('NITRO BOOST');
+    const arenaHtml = renderToStaticMarkup(<ArenaHud {...common} hud={makeHud('typing-arena')} />);
+    expect(arenaHtml).toContain('CANNON TIER');
+    expect(arenaHtml).toContain('Plasma II');
+
+    for (const [tier, label] of [
+      [1, 'Pulse I'],
+      [2, 'Plasma II'],
+      [3, 'Heavy III'],
+      [4, 'EMP IV'],
+    ] as const) {
+      const tierHud = makeHud('typing-arena');
+      tierHud.snapshot = { ...tierHud.snapshot, ammoTier: tier };
+      expect(renderToStaticMarkup(<ArenaHud {...common} hud={tierHud} />)).toContain(label);
+    }
+
+    const racerHtml = renderToStaticMarkup(<RacerHud {...common} hud={makeHud('typing-racer')} />);
+    expect(racerHtml).toContain('NITRO BOOST');
+    expect(racerHtml).toContain('2/5');
+    expect(racerHtml).toContain('90%');
+
     expect(renderToStaticMarkup(<DeepDiveHud {...common} hud={makeHud('deep-dive')} />)).toContain('OXYGEN (O2)');
-    expect(renderToStaticMarkup(<SpaceHud {...common} hud={makeHud('space-survival')} />)).toContain('DEFLECTOR SHIELD');
-    expect(renderToStaticMarkup(<RunnerHud {...common} hud={makeHud('cyber-runner')} />)).toContain('ACTION QUEUE');
+
+    const spaceHtml = renderToStaticMarkup(<SpaceHud {...common} hud={makeHud('space-survival')} />);
+    expect(spaceHtml).toContain('DEFLECTOR SHIELD');
+    expect(spaceHtml).toContain('Dual Blasters');
+    expect(spaceHtml).toContain('<span class="char-typed">emp</span><span class="char-remaining"> blast</span>');
+
+    for (const [upgrade, label] of [
+      ['SINGLE_BLASTER', 'Single Blaster'],
+      ['DUAL_BLASTERS', 'Dual Blasters'],
+      ['SPREAD_CANNON', 'Spread Cannon'],
+      ['AUTO_TURRET_DRONE', 'Auto-Turret Drone'],
+    ] as const) {
+      const spaceHud = makeHud('space-survival');
+      spaceHud.snapshot = { ...spaceHud.snapshot, weaponUpgrade: upgrade };
+      expect(renderToStaticMarkup(<SpaceHud {...common} hud={spaceHud} />)).toContain(label);
+    }
+
+    const runnerHtml = renderToStaticMarkup(<RunnerHud {...common} hud={makeHud('cyber-runner')} />);
+    expect(runnerHtml).toContain('ACTION QUEUE');
+    expect(runnerHtml).toContain('260 km/h');
+    expect(runnerHtml).toContain('14 <small>(2.0x)</small>');
   });
 
   it('renders ResultsPage, ProgressPage, and SettingsPage with v2.0 features', () => {
@@ -244,6 +294,9 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
     expect(resultsHtml).toContain('NEW SCORE');
     expect(resultsHtml).toContain('LEVEL UP! LV. 3');
     expect(resultsHtml).toContain('Play Again');
+    expect(resultsHtml).toContain('AVG REACTION');
+    expect(resultsHtml).toContain('290 ms');
+    expect(resultsHtml).toContain('sponsor-banner');
 
     const state = appReducer(createInitialAppState(), { type: 'COMPLETE_SESSION', result });
     const progressHtml = renderToStaticMarkup(
@@ -254,12 +307,18 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
         achievements={state.achievements}
         contentMastery={state.contentMastery}
         onBack={noop}
+        onPracticeCategory={noop}
       />
     );
     expect(progressHtml).toContain('5-Game Breakdown');
     expect(progressHtml).toContain('Content Mastery (9 Categories)');
     expect(progressHtml).toContain('Achievements Gallery');
+    expect(progressHtml).toContain('Games &amp; History');
+    expect(progressHtml).toContain('Unlocked');
+    expect(progressHtml).toContain('Locked');
+    expect(progressHtml).toContain('Practice');
     expect(progressHtml).toContain(`${AchievementEngine.getAllDefinitions().length} UNLOCKED`);
+    expect(progressHtml).not.toContain('sponsor-banner');
 
     const settingsHtml = renderToStaticMarkup(
       <SettingsPage
@@ -277,5 +336,75 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
     expect(settingsHtml).toContain('Auto-Pause on Blur');
     expect(settingsHtml).toContain('Show Combo Popups');
     expect(settingsHtml).toContain('Export Progress (JSON)');
+    expect(settingsHtml).not.toContain('Legacy Word Pack');
+    expect(settingsHtml).toContain('vscode-adaptive');
+    expect(settingsHtml).toContain('Calm Cockpit Mode');
+    expect(settingsHtml).toContain('HUD Density');
+    expect(settingsHtml).toContain('Keystroke Audio');
+    expect(settingsHtml).toContain('Test Sound');
+    expect(settingsHtml).not.toContain('sponsor-banner');
+  });
+
+  it('renders extended KeyboardVisualizer and SponsorBanner cleanly', () => {
+    const semiHtml = renderToStaticMarkup(<KeyboardVisualizer nextExpectedChar=";" />);
+    expect(semiHtml).toContain(';');
+    expect(semiHtml).toContain('Shift');
+    expect(semiHtml).toContain('␣');
+    expect(semiHtml).toContain('kb-key-active');
+
+    const shiftUpperHtml = renderToStaticMarkup(<KeyboardVisualizer nextExpectedChar="A" />);
+    expect(shiftUpperHtml).toContain('kb-key-shift kb-key-active');
+
+    const spaceHtml = renderToStaticMarkup(<KeyboardVisualizer nextExpectedChar=" " />);
+    expect(spaceHtml).toContain('kb-key-space kb-key-active');
+
+    const fallbackHtml = renderToStaticMarkup(<KeyboardVisualizer nextExpectedChar="|" />);
+    expect(fallbackHtml).toContain('NEXT: |');
+
+    const sponsorHtml = renderToStaticMarkup(<SponsorBanner placement="home" />);
+    expect(sponsorHtml).toContain('sponsor-banner');
+    expect(sponsorHtml).toContain('SUPPORT');
+    expect(sponsorHtml).toContain('Buy Me a Coffee');
+    expect(sponsorHtml).toContain('Dismiss sponsor banner');
+
+    const sponsorResultsHtml = renderToStaticMarkup(<SponsorBanner placement="results" />);
+    expect(sponsorResultsHtml).toContain('FEATURED');
+    expect(sponsorResultsHtml).toContain('Read Guide');
+
+    const dismissedHtml = renderToStaticMarkup(<SponsorBanner placement="home" dismissed={true} />);
+    expect(dismissedHtml).toBe('');
+
+    for (const entry of sponsorsData) {
+      expect(entry.url.startsWith('https://')).toBe(true);
+      expect(entry.url.length).toBeLessThanOrEqual(256);
+    }
+
+    const previewCounts = getPreviewContentEngine().getCategoryCounts();
+    for (const cat of ALL_CONTENT_CATEGORIES) {
+      expect(previewCounts[cat]).toBeGreaterThan(0);
+    }
+  });
+
+  it('guards global keyboard shortcuts against editable and interactive activation targets', () => {
+    expect(isEditableElement({ tagName: 'INPUT' } as unknown as EventTarget)).toBe(true);
+    expect(isEditableElement({ tagName: 'SELECT' } as unknown as EventTarget)).toBe(true);
+    expect(isEditableElement({ tagName: 'TEXTAREA' } as unknown as EventTarget)).toBe(true);
+    expect(isEditableElement({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget)).toBe(true);
+    expect(isEditableElement({ tagName: 'BUTTON' } as unknown as EventTarget)).toBe(false);
+
+    expect(isInteractiveActivationTarget({ tagName: 'BUTTON' } as unknown as EventTarget)).toBe(true);
+    expect(isInteractiveActivationTarget({ tagName: 'A' } as unknown as EventTarget)).toBe(true);
+    expect(
+      isInteractiveActivationTarget({
+        tagName: 'SPAN',
+        closest: (sel: string) => (sel.includes('button') ? { tagName: 'BUTTON' } : null),
+      } as unknown as EventTarget)
+    ).toBe(true);
+    expect(
+      isInteractiveActivationTarget({
+        tagName: 'MAIN',
+        closest: () => null,
+      } as unknown as EventTarget)
+    ).toBe(false);
   });
 });

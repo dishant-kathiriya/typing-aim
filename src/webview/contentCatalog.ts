@@ -136,4 +136,58 @@ export function getXpProgressInLevel(xp: number): {
   };
 }
 
+export interface SmartMissionPreset {
+  id: string;
+  label: string;
+  description: string;
+  mode: GameMode;
+  contentCategory: ContentCategory;
+  durationSec: number;
+  targetWave: number;
+  difficulty: 'BEGINNER' | 'EASY' | 'NORMAL' | 'HARD' | 'EXPERT' | 'ADAPTIVE';
+}
+
+export const SMART_MISSION_PRESETS: readonly SmartMissionPreset[] = [
+  {
+    id: 'warm-up',
+    label: 'Warm-Up',
+    description: '60s · Easy · General Vocab',
+    mode: 'QUICK_PLAY',
+    contentCategory: 'general-vocab',
+    durationSec: 60,
+    targetWave: 3,
+    difficulty: 'EASY',
+  },
+  {
+    id: 'dev-sprint',
+    label: 'Dev Sprint',
+    description: '90s · Normal · Code Syntax',
+    mode: 'QUICK_PLAY',
+    contentCategory: 'prog-syntax',
+    durationSec: 90,
+    targetWave: 5,
+    difficulty: 'NORMAL',
+  },
+  {
+    id: 'blitz-60',
+    label: 'Syntax Blitz',
+    description: '60s Time Attack · Hard · Dev Terms',
+    mode: 'TIME_ATTACK',
+    contentCategory: 'prog-terminology',
+    durationSec: 60,
+    targetWave: 5,
+    difficulty: 'HARD',
+  },
+  {
+    id: 'endurance',
+    label: 'Endurance',
+    description: 'Endless · Adaptive · Mixed',
+    mode: 'ENDLESS',
+    contentCategory: 'mixed',
+    durationSec: 90,
+    targetWave: 5,
+    difficulty: 'ADAPTIVE',
+  },
+];
+
 export { ALL_CONTENT_CATEGORIES };

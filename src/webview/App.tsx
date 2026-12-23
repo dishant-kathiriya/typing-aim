@@ -1,7 +1,10 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useState } from 'react';
+import { GAME_METADATA_CATALOG } from '../engine/registry/GameRegistry';
 import {
+  contentCategoryToWordPack,
   DEFAULT_USER_SETTINGS,
   type GameId,
+  type LastGameRunPreset,
   type ResetScope,
   type SessionResult,
   type UserSettings,
@@ -23,6 +26,7 @@ import {
 
 export function App() {
   const [state, dispatch] = useReducer(appReducer, undefined, () => createInitialAppState());
+  const [sponsorDismissed, setSponsorDismissed] = useState(false);
   const soundManager = useSoundManager(state.settings);
 
   useEffect(() => {
@@ -43,6 +47,7 @@ export function App() {
           type: 'START_MODE',
           mode: message.payload.mode,
           gameId: message.payload.gameId,
+          contentCategory: message.payload.contentCategory,
         });
       }
     });
@@ -54,7 +59,30 @@ export function App() {
   const handleStartGame = (config: ArenaRunConfig) => {
     soundManager.unlock();
     soundManager.playButton();
+    const gameId = config.gameId ?? state.selectedGameId;
+    const contentCategory = config.contentCategory ?? state.selectedContentCategory;
+    const nextPreset: LastGameRunPreset = {
+      mode: config.mode,
+      contentCategory,
+      durationSec: config.durationSec,
+      targetWave: config.targetWave,
+      difficulty: config.difficulty ?? state.settings.difficulty,
+      ...(config.trackId ? { trackId: config.trackId } : {}),
+      ...(config.environmentId ? { environmentId: config.environmentId } : {}),
+    };
+    const nextSettings: UserSettings = {
+      ...state.settings,
+      lastSelectedGame: gameId,
+      defaultContentCategory: contentCategory,
+      wordPack: contentCategoryToWordPack(contentCategory),
+      lastRunByGame: {
+        ...state.settings.lastRunByGame,
+        [gameId]: nextPreset,
+      },
+    };
     dispatch({ type: 'START_GAME', config });
+    dispatch({ type: 'UPDATE_SETTINGS', settings: nextSettings });
+    vscodeBridge.postMessage({ type: 'SAVE_SETTINGS', payload: nextSettings });
   };
 
   const handleConfigureGame = (gameId: GameId) => {
@@ -102,17 +130,20 @@ export function App() {
   const activeGameId = state.runConfig.gameId ?? state.selectedGameId;
   const gameBestScore = state.records.byGame?.[activeGameId]?.bestScore ?? 0;
   const modeBestScore =
-    state.runConfig.mode === 'ENDLESS' ||
-    state.runConfig.mode === 'WAVE_CHALLENGE' ||
-    state.runConfig.mode === 'NEVER_STOP'
-      ? state.records.endless.bestScore
-      : state.records.quickPlay.bestScore;
+    activeGameId === 'typing-arena'
+      ? state.runConfig.mode === 'ENDLESS' ||
+        state.runConfig.mode === 'WAVE_CHALLENGE' ||
+        state.runConfig.mode === 'NEVER_STOP'
+        ? state.records.endless.bestScore
+        : state.records.quickPlay.bestScore
+      : 0;
   const personalBestScore = Math.max(gameBestScore, modeBestScore);
 
   const shellClassName = [
     'app-shell',
     `theme-${state.settings.theme}`,
     state.settings.reducedMotion ? 'reduced-motion' : '',
+    state.settings.calmEffectsMode ? 'calm-effects' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -151,6 +182,15 @@ export function App() {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'SETTINGS' });
           }}
+          onSelectGame={(gameId) => {
+            soundManager.playButton();
+            dispatch({ type: 'SELECT_GAME', gameId, openConfig: false });
+          }}
+          onSelectContentCategory={(selectedContentCategory) => {
+            dispatch({ type: 'UPDATE_SELECTION', patch: { selectedContentCategory } });
+          }}
+          sponsorDismissed={sponsorDismissed}
+          onDismissSponsor={() => setSponsorDismissed(true)}
         />
       )}
 
@@ -158,16 +198,22 @@ export function App() {
         <GameSelectionPage
           selectedGameId={state.selectedGameId}
           records={state.records}
+          lastRunByGame={state.settings.lastRunByGame}
           onSelectAndConfigure={handleConfigureGame}
-          onQuickPlayGame={(gameId) =>
+          onQuickPlayGame={(gameId) => {
+            const preset = state.settings.lastRunByGame?.[gameId];
+            const meta = GAME_METADATA_CATALOG[gameId];
             handleStartGame({
               gameId,
-              mode: 'QUICK_PLAY',
-              contentCategory: state.selectedContentCategory,
-              durationSec: 90,
-              targetWave: 5,
-            })
-          }
+              mode: preset?.mode ?? meta.defaultMode,
+              contentCategory: preset?.contentCategory ?? state.selectedContentCategory,
+              durationSec: preset?.durationSec ?? 90,
+              targetWave: preset?.targetWave ?? 5,
+              difficulty: preset?.difficulty ?? state.settings.difficulty,
+              trackId: preset?.trackId,
+              environmentId: preset?.environmentId,
+            });
+          }}
           onBack={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });
@@ -210,8 +256,17 @@ export function App() {
           visualEffects={state.settings.visualEffects}
           screenShake={state.settings.screenShake}
           reducedMotion={state.settings.reducedMotion}
+          showComboPopups={state.settings.showComboPopups}
+          calmEffectsMode={state.settings.calmEffectsMode}
+          keystrokeSound={state.settings.keystrokeSound}
           keyboardVisualization={state.settings.keyboardVisualization}
           autoPauseOnBlur={state.settings.autoPauseOnBlur}
+          hudDensity={state.settings.hudDensity}
+          soundEnabled={state.settings.soundEnabled}
+          onToggleMute={() => {
+            const next = { ...state.settings, soundEnabled: !state.settings.soundEnabled };
+            handleUpdateSettings(next);
+          }}
           personalBestScore={personalBestScore}
           hostVisible={state.hostVisible}
           soundManager={soundManager}
@@ -226,15 +281,22 @@ export function App() {
           newRecords={state.newRecordFlags}
           xpReward={state.lastXpReward}
           newAchievements={state.newAchievements}
+          priorBestScore={state.newRecordFlags.score ? undefined : gameBestScore}
           onPlayAgain={() => handleStartGame(state.runConfig)}
           onChangeConfig={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'CONFIG' });
           }}
+          onViewProgress={() => {
+            soundManager.playButton();
+            dispatch({ type: 'NAVIGATE', page: 'PROGRESS' });
+          }}
           onReturnHome={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });
           }}
+          sponsorDismissed={sponsorDismissed}
+          onDismissSponsor={() => setSponsorDismissed(true)}
         />
       )}
 
@@ -245,6 +307,11 @@ export function App() {
           recentSessions={state.recentSessions}
           achievements={state.achievements}
           contentMastery={state.contentMastery}
+          onPracticeCategory={(selectedContentCategory) => {
+            soundManager.playButton();
+            dispatch({ type: 'UPDATE_SELECTION', patch: { selectedContentCategory } });
+            dispatch({ type: 'NAVIGATE', page: 'CONFIG' });
+          }}
           onBack={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });
@@ -260,6 +327,10 @@ export function App() {
           onReset={handleResetSettings}
           onExportData={handleExportData}
           onResetScope={handleResetScope}
+          onTestSound={() => {
+            soundManager.unlock();
+            soundManager.playButton();
+          }}
           onBack={() => {
             soundManager.playButton();
             dispatch({ type: 'NAVIGATE', page: 'HOME' });

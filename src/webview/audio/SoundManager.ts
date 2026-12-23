@@ -1,5 +1,6 @@
 import type { GameControllerEvent, GameHudSnapshot } from '../../engine/core/IGameController';
 import type { EngineEvent, HudSnapshot } from '../../engine/types';
+import type { KeystrokeSoundProfile } from '../../shared/types';
 import type { AudioConfig, AudioContextFactory } from './SoundSynth';
 import { SoundSynth } from './SoundSynth';
 
@@ -12,6 +13,10 @@ export class SoundManager {
 
   public updateConfig(next: Partial<AudioConfig>): void {
     this.synth.updateConfig(next);
+  }
+
+  public setKeystrokeSound(profile: KeystrokeSoundProfile): void {
+    this.synth.updateConfig({ keystrokeSound: profile });
   }
 
   public unlock(): void {
@@ -134,7 +139,15 @@ export class SoundManager {
       case 'RUNNER_POWERUP_AUTO_CLEAR':
         this.synth.playRunnerDash();
         return;
-      case 'KEY_HIT':
+      case 'KEY_HIT': {
+        const profile = this.synth.getKeystrokeSound();
+        if (profile === 'off') {
+          return;
+        }
+        if (profile === 'tactile') {
+          this.synth.playTactileKey();
+          return;
+        }
         if (snapshot.gameId === 'typing-racer' && typeof snapshot.speedKmh === 'number') {
           this.synth.playHit();
           this.synth.playEngineRev(snapshot.speedKmh / 350);
@@ -155,6 +168,7 @@ export class SoundManager {
         }
         this.handleEngineEvent(event, snapshot);
         return;
+      }
       case 'KEY_MISTAKE':
         if (snapshot.gameId === 'cyber-runner') {
           return;
@@ -217,10 +231,16 @@ export class SoundManager {
 
   public handleEngineEvent(event: EngineEvent, snapshot: HudSnapshot): void {
     switch (event.type) {
-      case 'KEY_HIT':
-        this.synth.playHit();
-        this.synth.playLaser();
+      case 'KEY_HIT': {
+        const profile = this.synth.getKeystrokeSound();
+        if (profile === 'tactile') {
+          this.synth.playTactileKey();
+        } else if (profile === 'arcade') {
+          this.synth.playHit();
+          this.synth.playLaser();
+        }
         break;
+      }
       case 'KEY_MISTAKE':
         this.synth.playMistake();
         break;

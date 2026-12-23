@@ -482,7 +482,7 @@ describe('SpaceSurvivalController & Space Survival Systems', () => {
     ctrl.destroy();
   });
 
-  it('renders starfield, starship, threats, projectiles, and Space HUD via SpaceSurvivalRenderer', () => {
+  it('renders starfield, starship, threats, and projectiles without duplicate canvas HUDs', () => {
     const ctrl = new SpaceSurvivalController();
     ctrl.initialize(createConfig());
     ctrl.start(false);
@@ -500,9 +500,9 @@ describe('SpaceSurvivalController & Space Survival Systems', () => {
     expect(ctx.fillText).toHaveBeenCalled();
 
     const texts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
-    expect(texts.some((t) => t.includes('SECTOR WAVE'))).toBe(true);
-    expect(texts.some((t) => t.includes('SHIELD'))).toBe(true);
-    expect(texts.some((t) => t.includes('ABILITY:'))).toBe(true);
+    expect(texts.some((t) => t.includes('SECTOR WAVE'))).toBe(false);
+    expect(texts.some((t) => t.includes('SHIELD '))).toBe(false);
+    expect(texts.some((t) => t.includes('ABILITY:'))).toBe(false);
 
     ctrl.destroy();
   });

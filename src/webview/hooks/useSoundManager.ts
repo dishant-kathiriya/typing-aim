@@ -10,6 +10,7 @@ export function useSoundManager(settings: UserSettings): SoundManager {
       soundEnabled: settings.soundEnabled,
       musicEnabled: settings.musicEnabled,
       masterVolume: settings.masterVolume,
+      keystrokeSound: settings.keystrokeSound,
     });
   }
 
@@ -18,8 +19,9 @@ export function useSoundManager(settings: UserSettings): SoundManager {
       soundEnabled: settings.soundEnabled,
       musicEnabled: settings.musicEnabled,
       masterVolume: settings.masterVolume,
+      keystrokeSound: settings.keystrokeSound,
     });
-  }, [settings.soundEnabled, settings.musicEnabled, settings.masterVolume]);
+  }, [settings.soundEnabled, settings.musicEnabled, settings.masterVolume, settings.keystrokeSound]);
 
   useEffect(() => {
     return () => {

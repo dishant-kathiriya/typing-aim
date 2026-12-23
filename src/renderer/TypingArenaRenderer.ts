@@ -9,6 +9,7 @@ import { ParticleRenderer } from './ParticleRenderer';
 import { ShieldRenderer } from './ShieldRenderer';
 import { TargetRenderer } from './TargetRenderer';
 import type { Shockwave } from './types';
+import { applyWorldTransformAndClip, computeViewportTransform } from './ViewportMath';
 
 export class TypingArenaRenderer implements IGameRenderer {
   private readonly background = new BackgroundRenderer();
@@ -33,15 +34,16 @@ export class TypingArenaRenderer implements IGameRenderer {
       return;
     }
 
-    const scaleX = canvasWidthPx / ENGINE_CONSTANTS.ARENA_WIDTH;
-    const scaleY = canvasHeightPx / ENGINE_CONSTANTS.ARENA_HEIGHT;
+    const viewport = computeViewportTransform(canvasWidthPx, canvasHeightPx);
     const { snapshot, targets, projectiles, ammoTier } = renderState;
     const shake = effects.getShakeOffset();
     const mistake = effects.getMistakeState();
     const celebration = effects.getCelebration();
 
     ctx.save();
-    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.background.renderBackdrop(ctx, canvasWidthPx, canvasHeightPx);
+    applyWorldTransformAndClip(ctx, viewport);
 
     if (shake.x !== 0 || shake.y !== 0) {
       ctx.translate(shake.x, shake.y);
@@ -63,10 +65,10 @@ export class TypingArenaRenderer implements IGameRenderer {
       snapshot.shield,
       snapshot.maxShield,
       effects.getShieldWarningTimer(),
-      effects.getTurretAngleRad()
+      effects.getTurretAngleRad(),
+      ammoTier
     );
 
-    this.renderAmmoTierBadge(ctx, ammoTier);
     this.renderShockwaves(ctx, effects.getShockwaves());
     this.renderProjectiles(ctx, projectiles);
     this.lasers.render(ctx, effects.getLasers());
@@ -76,7 +78,8 @@ export class TypingArenaRenderer implements IGameRenderer {
       targets,
       snapshot.lockedTargetId,
       mistake.targetId,
-      mistake.timer
+      mistake.timer,
+      viewport.scale
     );
 
     this.particles.renderParticles(ctx, effects.getParticles());
@@ -106,12 +109,10 @@ export class TypingArenaRenderer implements IGameRenderer {
       const ny = speed > 0.0001 ? p.vy / speed : -1;
       const trailLen = Math.min(36, Math.max(14, p.radius * 4.5));
 
-      // Motion trail
+      // Motion trail (zero shadowBlur)
       ctx.strokeStyle = p.color;
       ctx.lineWidth = Math.max(2, p.radius * 0.9);
       ctx.globalAlpha = 0.48;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 7;
       ctx.beginPath();
       ctx.moveTo(p.x - nx * trailLen, p.y - ny * trailLen);
       ctx.lineTo(p.x, p.y);
@@ -120,7 +121,6 @@ export class TypingArenaRenderer implements IGameRenderer {
       // Projectile core
       ctx.globalAlpha = 1;
       ctx.fillStyle = ARCADE_COLORS.white;
-      ctx.shadowBlur = 9;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -150,41 +150,10 @@ export class TypingArenaRenderer implements IGameRenderer {
       ctx.strokeStyle = sw.color;
       ctx.globalAlpha = alpha;
       ctx.lineWidth = 2.5;
-      ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 8;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  private renderAmmoTierBadge(ctx: CanvasRenderingContext2D, ammoTier: 1 | 2 | 3 | 4): void {
-    if (ammoTier <= 1) {
-      return;
-    }
-    const color =
-      ammoTier === 4
-        ? ARCADE_COLORS.amber
-        : ammoTier === 3
-          ? ARCADE_COLORS.orange
-          : ARCADE_COLORS.purple;
-    const cx = ENGINE_CONSTANTS.ARENA_WIDTH / 2;
-    const cy = ENGINE_CONSTANTS.DEFENSE_LINE_Y + 26;
-
-    ctx.save();
-    ctx.font = '700 11px "Cascadia Code", Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const label = `TIER ${ammoTier}`;
-    const boxW = ctx.measureText(label).width + 14;
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.82)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.fillRect(cx - boxW / 2, cy - 9, boxW, 18);
-    ctx.strokeRect(cx - boxW / 2, cy - 9, boxW, 18);
-    ctx.fillStyle = color;
-    ctx.fillText(label, cx, cy);
     ctx.restore();
   }
 }

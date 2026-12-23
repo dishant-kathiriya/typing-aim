@@ -1,5 +1,12 @@
 import { formatHudTime, type GameHudProps } from './HudTypes';
 
+const WEAPON_UPGRADE_LABELS: Record<string, string> = {
+  SINGLE_BLASTER: 'Single Blaster',
+  DUAL_BLASTERS: 'Dual Blasters',
+  SPREAD_CANNON: 'Spread Cannon',
+  AUTO_TURRET_DRONE: 'Auto-Turret Drone',
+};
+
 export function SpaceHud({
   hud,
   mode,
@@ -78,7 +85,11 @@ export function SpaceHud({
 
           <div className="side-card">
             <span className="hud-label">WEAPON</span>
-            <span className="side-badge">{snap?.weaponUpgrade ?? 'SINGLE_BLASTER'}</span>
+            <span className="side-badge">
+              {WEAPON_UPGRADE_LABELS[snap?.weaponUpgrade ?? 'SINGLE_BLASTER'] ??
+                snap?.weaponUpgrade ??
+                'Single Blaster'}
+            </span>
           </div>
 
           {snap?.activePowerUps && snap.activePowerUps.length > 0 && (
@@ -111,11 +122,19 @@ export function SpaceHud({
           ) : (
             <span className="feedback-idle">Lock onto asteroids or type ability commands...</span>
           )}
-          {snap?.abilityPrompt && (
-            <span className="ability-pill">
-              [{snap.abilityLabel ?? 'ABILITY'}]: {snap.abilityPrompt}
-            </span>
-          )}
+          {snap?.abilityPrompt && (() => {
+            const typedIdx = Math.max(
+              0,
+              Math.min(snap.abilityTypedIndex ?? 0, snap.abilityPrompt.length)
+            );
+            return (
+              <span className="ability-pill">
+                [{snap.abilityLabel ?? 'ABILITY'}]:{' '}
+                <span className="char-typed">{snap.abilityPrompt.slice(0, typedIdx)}</span>
+                <span className="char-remaining">{snap.abilityPrompt.slice(typedIdx)}</span>
+              </span>
+            );
+          })()}
         </div>
 
         <div className="bottom-controls">

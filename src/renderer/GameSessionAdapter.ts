@@ -68,6 +68,8 @@ export class GameSessionAdapter {
       screenShake: options.screenShake ?? true,
       reducedMotion: options.reducedMotion ?? false,
       personalBestScore: options.personalBestScore ?? 0,
+      showComboPopups: options.showComboPopups ?? true,
+      calmEffectsMode: options.calmEffectsMode ?? false,
     };
     this.effects = new EffectsManager(this.options);
     this.unsubscribeController = this.subscribeToController(this.controller);

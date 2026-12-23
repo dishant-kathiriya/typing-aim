@@ -1,7 +1,10 @@
+import type { KeystrokeSoundProfile } from '../../shared/types';
+
 export interface AudioConfig {
   soundEnabled: boolean;
   musicEnabled: boolean;
   masterVolume: number;
+  keystrokeSound: KeystrokeSoundProfile;
 }
 
 export type AudioContextFactory = () => AudioContext | null;
@@ -20,7 +23,10 @@ export class SoundSynth {
   private readonly createContext: AudioContextFactory;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private musicTimer: ReturnType<typeof setInterval> | null = null;
+  private outputNode: AudioNode | null = null;
+  private musicSchedulerTimer: ReturnType<typeof setTimeout> | null = null;
+  private musicPlaying = false;
+  private nextMusicNoteTime = 0;
   private musicStep = 0;
   private config: AudioConfig;
   private disposed = false;
@@ -34,7 +40,12 @@ export class SoundSynth {
       soundEnabled: initialConfig.soundEnabled ?? true,
       musicEnabled: initialConfig.musicEnabled ?? false,
       masterVolume: initialConfig.masterVolume ?? 0.7,
+      keystrokeSound: initialConfig.keystrokeSound ?? 'tactile',
     };
+  }
+
+  public getKeystrokeSound(): KeystrokeSoundProfile {
+    return this.config.keystrokeSound;
   }
 
   public updateConfig(next: Partial<AudioConfig>): void {
@@ -63,8 +74,12 @@ export class SoundSynth {
     this.playTone({ type: 'sine', startFreq: 620, endFreq: 840, duration: 0.045, gain: 0.1 });
   }
 
+  public playTactileKey(): void {
+    this.playTone({ type: 'triangle', startFreq: 420, endFreq: 220, duration: 0.032, gain: 0.05 });
+  }
+
   public playMistake(): void {
-    this.playTone({ type: 'sawtooth', startFreq: 170, endFreq: 110, duration: 0.11, gain: 0.16 });
+    this.playTone({ type: 'triangle', startFreq: 165, endFreq: 115, duration: 0.09, gain: 0.075 });
   }
 
   public playDestroy(): void {
@@ -73,12 +88,12 @@ export class SoundSynth {
 
   public playCombo(): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
-      this.scheduleOsc(ctx, this.masterGain!, {
+      this.scheduleOsc(ctx, this.outputNode!, {
         type: 'triangle',
         startFreq: freq,
         endFreq: freq,
@@ -90,22 +105,22 @@ export class SoundSynth {
   }
 
   public playShieldDamage(): void {
-    this.playTone({ type: 'square', startFreq: 140, endFreq: 55, duration: 0.22, gain: 0.22 });
+    this.playTone({ type: 'square', startFreq: 140, endFreq: 55, duration: 0.2, gain: 0.11 });
   }
 
   public playGameOver(): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
     const notes = [392, 349.23, 293.66, 220];
     notes.forEach((freq, idx) => {
-      this.scheduleOsc(ctx, this.masterGain!, {
+      this.scheduleOsc(ctx, this.outputNode!, {
         type: 'sawtooth',
         startFreq: freq,
         endFreq: freq * 0.92,
         duration: 0.16,
-        gain: 0.13,
+        gain: 0.11,
         delay: idx * 0.12,
       });
     });
@@ -116,11 +131,11 @@ export class SoundSynth {
   }
 
   public playNitro(): void {
-    this.playTone({ type: 'sawtooth', startFreq: 220, endFreq: 980, duration: 0.28, gain: 0.16 });
+    this.playTone({ type: 'sawtooth', startFreq: 220, endFreq: 980, duration: 0.28, gain: 0.12 });
   }
 
   public playCollision(): void {
-    this.playTone({ type: 'square', startFreq: 130, endFreq: 42, duration: 0.24, gain: 0.22 });
+    this.playTone({ type: 'square', startFreq: 130, endFreq: 42, duration: 0.22, gain: 0.11 });
   }
 
   public playOvertake(): void {
@@ -141,17 +156,17 @@ export class SoundSynth {
 
   public playRaceFinish(): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
     const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
     notes.forEach((freq, idx) => {
-      this.scheduleOsc(ctx, this.masterGain!, {
+      this.scheduleOsc(ctx, this.outputNode!, {
         type: 'triangle',
         startFreq: freq,
         endFreq: freq,
         duration: 0.14,
-        gain: 0.14,
+        gain: 0.12,
         delay: idx * 0.06,
       });
     });
@@ -170,22 +185,22 @@ export class SoundSynth {
   }
 
   public playHullHit(): void {
-    this.playTone({ type: 'square', startFreq: 120, endFreq: 48, duration: 0.24, gain: 0.2 });
+    this.playTone({ type: 'square', startFreq: 120, endFreq: 48, duration: 0.22, gain: 0.11 });
   }
 
   public playTreasureUnlock(): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
     const notes = [587.33, 739.99, 880, 1174.66];
     notes.forEach((freq, idx) => {
-      this.scheduleOsc(ctx, this.masterGain!, {
+      this.scheduleOsc(ctx, this.outputNode!, {
         type: 'triangle',
         startFreq: freq,
         endFreq: freq,
         duration: 0.12,
-        gain: 0.14,
+        gain: 0.12,
         delay: idx * 0.05,
       });
     });
@@ -228,17 +243,17 @@ export class SoundSynth {
   }
 
   public playRunnerStumble(): void {
-    this.playTone({ type: 'sawtooth', startFreq: 210, endFreq: 115, duration: 0.1, gain: 0.14 });
+    this.playTone({ type: 'sawtooth', startFreq: 210, endFreq: 115, duration: 0.1, gain: 0.11 });
   }
 
   public playBiomeTransition(): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
     const notes = [440, 554.37, 659.25, 880];
     notes.forEach((freq, idx) => {
-      this.scheduleOsc(ctx, this.masterGain!, {
+      this.scheduleOsc(ctx, this.outputNode!, {
         type: 'triangle',
         startFreq: freq,
         endFreq: freq,
@@ -253,30 +268,57 @@ export class SoundSynth {
     if (this.disposed || !this.config.musicEnabled || !this.config.soundEnabled) {
       return;
     }
-    if (this.musicTimer !== null) {
+    if (this.musicPlaying) {
+      return;
+    }
+    this.musicPlaying = true;
+    const ctx = this.preparePlayback();
+    this.nextMusicNoteTime = ctx ? ctx.currentTime + 0.02 : 0;
+    this.scheduleMusicLookahead();
+  }
+
+  private scheduleMusicLookahead(): void {
+    if (!this.musicPlaying || !this.config.musicEnabled || !this.config.soundEnabled || this.disposed) {
+      this.stopMusic();
       return;
     }
     const bassline = [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83];
-    this.musicTimer = setInterval(() => {
-      if (!this.config.musicEnabled || !this.config.soundEnabled || this.disposed) {
-        this.stopMusic();
-        return;
+    const ctx = this.preparePlayback();
+    if (ctx && this.outputNode) {
+      const lookaheadSec = 0.25;
+      if (this.nextMusicNoteTime < ctx.currentTime) {
+        this.nextMusicNoteTime = ctx.currentTime;
       }
-      const freq = bassline[this.musicStep % bassline.length] ?? 110;
-      this.musicStep++;
-      this.playTone({ type: 'triangle', startFreq: freq, endFreq: freq, duration: 0.22, gain: 0.045 });
-    }, 320);
+      while (this.nextMusicNoteTime < ctx.currentTime + lookaheadSec) {
+        const freq = bassline[this.musicStep % bassline.length] ?? 110;
+        this.musicStep++;
+        const delay = Math.max(0, this.nextMusicNoteTime - ctx.currentTime);
+        this.scheduleOsc(ctx, this.outputNode, {
+          type: 'triangle',
+          startFreq: freq,
+          endFreq: freq,
+          duration: 0.22,
+          gain: 0.045,
+          delay,
+        });
+        this.nextMusicNoteTime += 0.32;
+      }
+    }
+    this.musicSchedulerTimer = setTimeout(() => {
+      this.scheduleMusicLookahead();
+    }, 120);
   }
 
   public stopMusic(): void {
-    if (this.musicTimer !== null) {
-      clearInterval(this.musicTimer);
-      this.musicTimer = null;
+    this.musicPlaying = false;
+    if (this.musicSchedulerTimer !== null) {
+      clearTimeout(this.musicSchedulerTimer);
+      this.musicSchedulerTimer = null;
     }
   }
 
   public isMusicPlaying(): boolean {
-    return this.musicTimer !== null;
+    return this.musicPlaying;
   }
 
   public stopAll(): void {
@@ -294,6 +336,7 @@ export class SoundSynth {
     }
     this.ctx = null;
     this.masterGain = null;
+    this.outputNode = null;
   }
 
   private ensureContext(): AudioContext | null {
@@ -307,6 +350,16 @@ export class SoundSynth {
         const vol = this.config.soundEnabled ? Math.max(0, Math.min(1, this.config.masterVolume)) : 0;
         this.masterGain.gain.setValueAtTime(vol, this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
+
+        if (typeof this.ctx.createBiquadFilter === 'function') {
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(3200, this.ctx.currentTime);
+          filter.connect(this.masterGain);
+          this.outputNode = filter;
+        } else {
+          this.outputNode = this.masterGain;
+        }
       }
     }
     return this.ctx;
@@ -334,10 +387,10 @@ export class SoundSynth {
     gain: number;
   }): void {
     const ctx = this.preparePlayback();
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.outputNode) {
       return;
     }
-    this.scheduleOsc(ctx, this.masterGain, { ...opts, delay: 0 });
+    this.scheduleOsc(ctx, this.outputNode, { ...opts, delay: 0 });
   }
 
   private scheduleOsc(
@@ -363,7 +416,13 @@ export class SoundSynth {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.endFreq), endAt);
     }
 
-    env.gain.setValueAtTime(opts.gain, startAt);
+    if (typeof env.gain.linearRampToValueAtTime === 'function') {
+      const attackEnd = startAt + Math.min(0.004, opts.duration * 0.4);
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.linearRampToValueAtTime(opts.gain, attackEnd);
+    } else {
+      env.gain.setValueAtTime(opts.gain, startAt);
+    }
     env.gain.exponentialRampToValueAtTime(0.001, endAt);
 
     osc.connect(env);

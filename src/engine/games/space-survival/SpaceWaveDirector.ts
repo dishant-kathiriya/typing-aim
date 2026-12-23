@@ -265,7 +265,7 @@ export class SpaceWaveDirector {
 
     const children: SpaceThreatInternalEntity[] = [];
     const baseAngle = Math.atan2(shipY - parent.y, shipX - parent.x);
-    const offsets = [-28, 28];
+    const offsets = [-46, 46];
 
     for (let i = 0; i < 2; i++) {
       const perpAngle = baseAngle + (i === 0 ? -Math.PI / 2 : Math.PI / 2);
@@ -277,9 +277,9 @@ export class SpaceWaveDirector {
         )
       );
       const cy = Math.max(
-        40,
+        76,
         Math.min(
-          SPACE_SURVIVAL_CONSTANTS.ARENA_HEIGHT - 40,
+          624,
           parent.y + Math.sin(perpAngle) * Math.abs(offsets[i]!)
         )
       );
@@ -517,16 +517,17 @@ export class SpaceWaveDirector {
   private pickPerimeterPoint(rng: RandomGenerator): { x: number; y: number } {
     const edge = Math.floor(rng.next() * 4);
     const w = SPACE_SURVIVAL_CONSTANTS.ARENA_WIDTH;
-    const h = SPACE_SURVIVAL_CONSTANTS.ARENA_HEIGHT;
+    const minY = 76;
+    const maxY = 624;
     switch (edge) {
       case 0: // Top
-        return { x: 60 + rng.next() * (w - 120), y: 24 };
+        return { x: 60 + rng.next() * (w - 120), y: minY };
       case 1: // Right
-        return { x: w - 24, y: 70 + rng.next() * (h - 140) };
+        return { x: w - 24, y: minY + rng.next() * (maxY - minY) };
       case 2: // Bottom
-        return { x: 60 + rng.next() * (w - 120), y: h - 24 };
+        return { x: 60 + rng.next() * (w - 120), y: maxY };
       default: // Left
-        return { x: 24, y: 70 + rng.next() * (h - 140) };
+        return { x: 24, y: minY + rng.next() * (maxY - minY) };
     }
   }
 

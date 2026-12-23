@@ -618,21 +618,21 @@ describe('TypingRacerController', () => {
     // Immediately after stage transition (before completing any stage 2 word), maxCombo is preserved
     expect(controller.getSnapshot().maxCombo).toBeGreaterThanOrEqual(stage1MaxCombo);
 
-    // Time Trial HUD check
+    // Time Trial: React owns HUDs, so Canvas must NOT draw duplicate TIME/POS/KM/H HUD boxes
     controller.initialize(makeConfig({ mode: 'TIME_ATTACK', durationSec: 60 }));
     controller.start(false);
     const renderer = new TypingRacerRenderer();
     const effects = new EffectsManager();
     const { ctx, calls } = createMockCtx();
     renderer.render(ctx, 1000, 700, controller.getRenderState(), effects, false);
-    expect(calls.some((c) => c.startsWith('text:TIME '))).toBe(true);
+    expect(calls.some((c) => c.startsWith('text:TIME '))).toBe(false);
     expect(calls.some((c) => c.startsWith('text:POS '))).toBe(false);
     controller.destroy();
   });
 });
 
 describe('TypingRacerRenderer & SoundManager', () => {
-  it('renders all 3 environments, rivals, obstacles, and HUD without errors', () => {
+  it('renders all 3 environments, rivals, and obstacles without duplicate canvas HUDs', () => {
     const renderer = new TypingRacerRenderer();
     const effects = new EffectsManager();
     const controller = new TypingRacerController(new ContentEngine());
@@ -647,7 +647,8 @@ describe('TypingRacerRenderer & SoundManager', () => {
       renderer.render(ctx, 1000, 700, controller.getRenderState(), effects, false);
 
       expect(calls.length).toBeGreaterThan(10);
-      expect(calls.some((c) => c.startsWith('text:KM/H'))).toBe(true);
+      expect(calls.some((c) => c.startsWith('text:KM/H'))).toBe(false);
+      expect(calls.some((c) => c.startsWith('text:NITRO '))).toBe(false);
     }
     controller.destroy();
   });

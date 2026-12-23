@@ -9,6 +9,8 @@ import type { TrackEnvironmentTheme } from '../engine/games/typing-racer/types';
 import { ARCADE_COLORS, type EffectsManager } from './EffectsManager';
 import type { IGameRenderer } from './IGameRenderer';
 import { ParticleRenderer } from './ParticleRenderer';
+import { TargetPlateRenderer } from './TargetPlateRenderer';
+import { applyWorldTransformAndClip, computeViewportTransform } from './ViewportMath';
 
 const HORIZON_Y = 235;
 const ROAD_BOTTOM_Y = 700;
@@ -18,6 +20,7 @@ const VISIBLE_RANGE_METERS = 210;
 
 export class TypingRacerRenderer implements IGameRenderer {
   private readonly particles = new ParticleRenderer();
+  private readonly plateRenderer = new TargetPlateRenderer();
   private scrollPhase = 0;
   private animTime = 0;
 
@@ -43,9 +46,8 @@ export class TypingRacerRenderer implements IGameRenderer {
       return;
     }
 
-    const scaleX = canvasWidthPx / ENGINE_CONSTANTS.ARENA_WIDTH;
-    const scaleY = canvasHeightPx / ENGINE_CONSTANTS.ARENA_HEIGHT;
-    const { snapshot, speedKmh, nitroPct, nitroActive, rivals, obstacles, player, track } =
+    const viewport = computeViewportTransform(canvasWidthPx, canvasHeightPx);
+    const { snapshot, speedKmh, nitroActive, rivals, obstacles, player, track } =
       renderState;
 
     const envId = track?.environmentId ?? 'neon-city';
@@ -55,21 +57,30 @@ export class TypingRacerRenderer implements IGameRenderer {
     const shake = effects.getShakeOffset();
 
     ctx.save();
-    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Full-viewport atmospheric backdrop before world transform
+    const fullSkyGrad = ctx.createLinearGradient(0, 0, 0, canvasHeightPx);
+    fullSkyGrad.addColorStop(0, theme.skyTop);
+    fullSkyGrad.addColorStop(0.45, theme.skyBottom);
+    fullSkyGrad.addColorStop(1, '#070a12');
+    ctx.fillStyle = fullSkyGrad;
+    ctx.fillRect(0, 0, canvasWidthPx, canvasHeightPx);
+
+    applyWorldTransformAndClip(ctx, viewport);
 
     if (shake.x !== 0 || shake.y !== 0) {
       ctx.translate(shake.x, shake.y);
     }
 
-    // 1. Sky & Environment Backdrop
+    // 1. Sky, Atmospheric Horizon Haze & Environment Landmarks
     this.renderSkyAndScenery(ctx, theme, curvature, reducedMotion);
 
-    // 2. Pseudo-3D Curving Road
-    this.renderRoad(ctx, theme, curvature, distanceMeters);
+    // 2. GT Circuit Road (textured asphalt, curbs, Armco guardrails, roadside poles)
+    this.renderRoad(ctx, theme, curvature, distanceMeters, Boolean(player?.drifting));
 
     // 3. Speed lines when moving fast or Nitro active
     if (!reducedMotion && (nitroActive || speedKmh > 215)) {
-      this.renderSpeedLines(ctx, nitroActive ? ARCADE_COLORS.cyan : theme.accentColor, nitroActive ? 0.38 : 0.18);
+      this.renderSpeedLines(ctx, nitroActive ? ARCADE_COLORS.cyan : theme.accentColor, nitroActive ? 0.34 : 0.16);
     }
 
     // 4. Projected Obstacles & Nitro Gates (sorted far -> near)
@@ -78,10 +89,10 @@ export class TypingRacerRenderer implements IGameRenderer {
     );
     for (let i = 0; i < sortedObstacles.length; i++) {
       const obs = sortedObstacles[i]!;
-      this.renderObstacle(ctx, obs, curvature);
+      this.renderObstacleGeometry(ctx, obs, curvature);
     }
 
-    // 5. Projected AI Rival Cars (sorted far -> near)
+    // 5. Projected AI Rival GT Cars (sorted far -> near)
     const sortedRivals = [...rivals].sort((a, b) => b.distanceMeters - a.distanceMeters);
     for (let i = 0; i < sortedRivals.length; i++) {
       const rival = sortedRivals[i]!;
@@ -90,15 +101,21 @@ export class TypingRacerRenderer implements IGameRenderer {
       }
     }
 
-    // 6. Player Futuristic Racing Car
+    // 6. Player GT Racing Car
     this.renderPlayerCar(ctx, renderState, theme, reducedMotion);
 
-    // 7. Particles & Floating Texts from EffectsManager
+    // 7. Capped Road Threat Badges (nearest 2 upcoming threats <= 165m, >= 32px vertical separation)
+    this.renderUpcomingObstacleBadges(
+      ctx,
+      obstacles,
+      curvature,
+      snapshot.lockedTargetId,
+      viewport.scale
+    );
+
+    // 8. Particles & Floating Texts from EffectsManager
     this.particles.renderParticles(ctx, effects.getParticles());
     this.particles.renderFloatingTexts(ctx, effects.getFloatingTexts());
-
-    // 8. Racing HUD (Speedometer, RPM, Nitro, Rank/Lap, Active Prompt)
-    this.renderRacingHud(ctx, renderState, theme, speedKmh, nitroPct, nitroActive);
 
     const celebration = effects.getCelebration();
     this.particles.renderCelebrationBanner(ctx, celebration.banner, celebration.timer);
@@ -112,37 +129,25 @@ export class TypingRacerRenderer implements IGameRenderer {
     curvature: number,
     reducedMotion: boolean
   ): void {
+    const w = ENGINE_CONSTANTS.ARENA_WIDTH;
     const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y);
     skyGrad.addColorStop(0, theme.skyTop);
-    skyGrad.addColorStop(0.7, theme.skyBottom);
+    skyGrad.addColorStop(0.75, theme.skyBottom);
     skyGrad.addColorStop(1, theme.skyBottom);
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, ENGINE_CONSTANTS.ARENA_WIDTH, HORIZON_Y);
+    ctx.fillRect(0, 0, w, HORIZON_Y);
 
     // Ground plane below horizon with depth gradient
     const groundGrad = ctx.createLinearGradient(0, HORIZON_Y, 0, ROAD_BOTTOM_Y);
     groundGrad.addColorStop(0, theme.groundColor);
     groundGrad.addColorStop(1, '#070a12');
     ctx.fillStyle = groundGrad;
-    ctx.fillRect(0, HORIZON_Y, ENGINE_CONSTANTS.ARENA_WIDTH, ROAD_BOTTOM_Y - HORIZON_Y);
-
-    // Horizon glow line
-    ctx.save();
-    ctx.strokeStyle = theme.horizonGlow;
-    ctx.globalAlpha = 0.78;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = theme.horizonGlow;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(0, HORIZON_Y);
-    ctx.lineTo(ENGINE_CONSTANTS.ARENA_WIDTH, HORIZON_Y);
-    ctx.stroke();
-    ctx.restore();
+    ctx.fillRect(0, HORIZON_Y, w, ROAD_BOTTOM_Y - HORIZON_Y);
 
     const parallaxX = -curvature * 65;
 
     if (theme.id === 'neon-city') {
-      // Cyberpunk skyline silhouettes
+      // Architectural skyline silhouettes + subtle window bands
       ctx.fillStyle = theme.landmarkColor;
       const heights = [75, 110, 58, 130, 88, 65, 120, 95, 70, 115, 82];
       for (let i = 0; i < heights.length; i++) {
@@ -151,15 +156,16 @@ export class TypingRacerRenderer implements IGameRenderer {
         const bh = heights[i]!;
         ctx.fillRect(bx, HORIZON_Y - bh, bw - 8, bh);
         if (!reducedMotion) {
-          ctx.fillStyle = i % 2 === 0 ? 'rgba(56, 198, 217, 0.18)' : 'rgba(157, 111, 232, 0.18)';
-          ctx.fillRect(bx + 10, HORIZON_Y - bh + 12, bw - 28, 4);
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(56, 198, 217, 0.14)' : 'rgba(148, 163, 184, 0.12)';
+          ctx.fillRect(bx + 10, HORIZON_Y - bh + 12, bw - 28, 3);
+          ctx.fillRect(bx + 10, HORIZON_Y - bh + 22, bw - 36, 2);
           ctx.fillStyle = theme.landmarkColor;
         }
       }
     } else if (theme.id === 'desert-highway') {
-      // Desert sun + canyon mesas
+      // Atmospheric desert sun + canyon mesas
       ctx.save();
-      ctx.fillStyle = 'rgba(232, 139, 79, 0.26)';
+      ctx.fillStyle = 'rgba(232, 139, 79, 0.22)';
       ctx.beginPath();
       ctx.arc(500 + parallaxX * 0.2, HORIZON_Y - 35, 58, 0, Math.PI * 2);
       ctx.fill();
@@ -174,7 +180,7 @@ export class TypingRacerRenderer implements IGameRenderer {
       ctx.lineTo(680 + parallaxX * 0.35, HORIZON_Y);
       ctx.lineTo(760 + parallaxX * 0.35, HORIZON_Y - 72);
       ctx.lineTo(900 + parallaxX * 0.35, HORIZON_Y - 72);
-      ctx.lineTo(1000, HORIZON_Y);
+      ctx.lineTo(w, HORIZON_Y);
       ctx.closePath();
       ctx.fill();
     } else {
@@ -198,13 +204,22 @@ export class TypingRacerRenderer implements IGameRenderer {
         ctx.fill();
       }
     }
+
+    // Atmospheric horizon haze (replaces glowing neon line, zero shadowBlur)
+    const hazeGrad = ctx.createLinearGradient(0, HORIZON_Y - 22, 0, HORIZON_Y + 26);
+    hazeGrad.addColorStop(0, 'rgba(148, 163, 184, 0)');
+    hazeGrad.addColorStop(0.5, 'rgba(148, 163, 184, 0.16)');
+    hazeGrad.addColorStop(1, 'rgba(7, 10, 18, 0)');
+    ctx.fillStyle = hazeGrad;
+    ctx.fillRect(0, HORIZON_Y - 22, w, 48);
   }
 
   private renderRoad(
     ctx: CanvasRenderingContext2D,
     theme: TrackEnvironmentTheme,
     curvature: number,
-    distanceMeters: number
+    distanceMeters: number,
+    drifting: boolean
   ): void {
     const strips = 26;
     const stripeCycle = 18;
@@ -212,7 +227,6 @@ export class TypingRacerRenderer implements IGameRenderer {
     for (let i = 0; i < strips; i++) {
       const t0 = i / strips;
       const t1 = (i + 1) / strips;
-      // Non-linear perspective depth
       const p0 = t0 * t0;
       const p1 = t1 * t1;
 
@@ -228,9 +242,21 @@ export class TypingRacerRenderer implements IGameRenderer {
       const worldDist = distanceMeters + (1 - t0) * VISIBLE_RANGE_METERS;
       const isAlt = Math.floor(worldDist / stripeCycle) % 2 === 0;
 
-      // Rumble strips / shoulders
-      const sw0 = hw0 * 1.12;
-      const sw1 = hw1 * 1.12;
+      // Metallic Armco guardrails outside shoulders
+      const railW0 = hw0 * 1.18;
+      const railW1 = hw1 * 1.18;
+      ctx.strokeStyle = isAlt ? '#64748b' : '#475569';
+      ctx.lineWidth = Math.max(1.2, p1 * 3.2);
+      ctx.beginPath();
+      ctx.moveTo(cx0 - railW0, y0);
+      ctx.lineTo(cx1 - railW1, y1);
+      ctx.moveTo(cx0 + railW0, y0);
+      ctx.lineTo(cx1 + railW1, y1);
+      ctx.stroke();
+
+      // FIA curbs / rumble strips
+      const sw0 = hw0 * 1.09;
+      const sw1 = hw1 * 1.09;
       ctx.fillStyle = isAlt ? theme.roadShoulderA : theme.roadShoulderB;
       ctx.beginPath();
       ctx.moveTo(cx0 - sw0, y0);
@@ -240,8 +266,8 @@ export class TypingRacerRenderer implements IGameRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Asphalt surface
-      ctx.fillStyle = theme.roadColor;
+      // Textured asphalt surface
+      ctx.fillStyle = isAlt ? theme.roadColor : '#0f172a';
       ctx.beginPath();
       ctx.moveTo(cx0 - hw0, y0);
       ctx.lineTo(cx0 + hw0, y0);
@@ -249,6 +275,32 @@ export class TypingRacerRenderer implements IGameRenderer {
       ctx.lineTo(cx1 - hw1, y1);
       ctx.closePath();
       ctx.fill();
+
+      // Drift tire marks on high curvature or active drift
+      if (drifting || Math.abs(curvature) > 0.35) {
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.lineWidth = Math.max(1, p1 * 4);
+        ctx.beginPath();
+        ctx.moveTo(cx0 - hw0 * 0.18, y0);
+        ctx.lineTo(cx1 - hw1 * 0.18, y1);
+        ctx.moveTo(cx0 + hw0 * 0.18, y0);
+        ctx.lineTo(cx1 + hw1 * 0.18, y1);
+        ctx.stroke();
+      }
+
+      // Roadside infrastructure (light poles / mileage markers on alternating strips)
+      if (isAlt && i % 4 === 0) {
+        const poleH0 = 14 + p0 * 52;
+        const sideOffset0 = hw0 * 1.24;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(cx0 - sideOffset0, y0 - poleH0, Math.max(1.5, p0 * 4), poleH0);
+        ctx.fillRect(cx0 + sideOffset0, y0 - poleH0, Math.max(1.5, p0 * 4), poleH0);
+        if (theme.id === 'neon-city') {
+          ctx.fillStyle = theme.accentColor;
+          ctx.fillRect(cx0 - sideOffset0, y0 - poleH0, Math.max(3, p0 * 10), Math.max(1.5, p0 * 3));
+          ctx.fillRect(cx0 + sideOffset0 - Math.max(3, p0 * 10), y0 - poleH0, Math.max(3, p0 * 10), Math.max(1.5, p0 * 3));
+        }
+      }
 
       // Lane dividers (3 lanes -> 2 divider lines at +/- 0.33 halfWidth)
       if (isAlt) {
@@ -280,7 +332,35 @@ export class TypingRacerRenderer implements IGameRenderer {
     return { x, y, scale, halfWidth };
   }
 
-  private renderObstacle(
+  private getObstacleVisuals(obs: RacerObstacleEntity): { color: string; actionChip: string } {
+    switch (obs.kind) {
+      case 'NITRO_GATE':
+        return { color: ARCADE_COLORS.cyan, actionChip: 'NITRO' };
+      case 'POWER_UP':
+        return { color: ARCADE_COLORS.emerald, actionChip: 'PWR' };
+      case 'STEER_LEFT':
+        return { color: ARCADE_COLORS.amber, actionChip: 'STEER <<' };
+      case 'STEER_RIGHT':
+        return { color: ARCADE_COLORS.amber, actionChip: 'STEER >>' };
+      case 'BRAKE_ZONE':
+        return { color: ARCADE_COLORS.orange, actionChip: 'BRAKE' };
+      case 'DRIFT_ZONE':
+        return { color: ARCADE_COLORS.purple, actionChip: 'DRIFT' };
+      case 'HAZARD':
+      default:
+        return {
+          color: ARCADE_COLORS.rose,
+          actionChip:
+            obs.hazardType === 'OIL_SLICK'
+              ? 'OIL SLICK'
+              : obs.hazardType === 'DRONE'
+                ? 'DRONE'
+                : 'BARRIER',
+        };
+    }
+  }
+
+  private renderObstacleGeometry(
     ctx: CanvasRenderingContext2D,
     obs: RacerObstacleEntity,
     curvature: number
@@ -289,84 +369,201 @@ export class TypingRacerRenderer implements IGameRenderer {
     const proj = this.projectPoint(obs.distanceAheadMeters, laneOffset, curvature);
     const w = 68 * proj.scale;
     const h = 36 * proj.scale;
+    const { color } = this.getObstacleVisuals(obs);
 
     ctx.save();
     if (obs.kind === 'NITRO_GATE') {
-      // Full-width glowing Nitro Gate arch
+      // Carbon-and-cyan overhead gantry arch
       const archHalf = proj.halfWidth * 0.92;
       const archCenter = this.projectPoint(obs.distanceAheadMeters, 0, curvature).x;
-      ctx.strokeStyle = ARCADE_COLORS.cyan;
-      ctx.lineWidth = Math.max(2, 6 * proj.scale);
-      ctx.shadowColor = ARCADE_COLORS.cyan;
-      ctx.shadowBlur = 8;
+      const archTopY = proj.y - 76 * proj.scale;
+
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = Math.max(3, 8 * proj.scale);
       ctx.beginPath();
       ctx.moveTo(archCenter - archHalf, proj.y);
-      ctx.lineTo(archCenter - archHalf, proj.y - 76 * proj.scale);
-      ctx.lineTo(archCenter + archHalf, proj.y - 76 * proj.scale);
+      ctx.lineTo(archCenter - archHalf, archTopY);
+      ctx.lineTo(archCenter + archHalf, archTopY);
       ctx.lineTo(archCenter + archHalf, proj.y);
       ctx.stroke();
 
-      this.renderPromptBadge(
-        ctx,
-        archCenter,
-        proj.y - 84 * proj.scale,
-        `NITRO: ${obs.prompt}`,
-        obs.typedIndex > 0 ? 7 + obs.typedIndex : 0,
-        ARCADE_COLORS.cyan,
-        proj.scale
-      );
+      ctx.strokeStyle = ARCADE_COLORS.cyan;
+      ctx.lineWidth = Math.max(1.5, 3 * proj.scale);
+      ctx.beginPath();
+      ctx.moveTo(archCenter - archHalf + 3 * proj.scale, archTopY + 4 * proj.scale);
+      ctx.lineTo(archCenter + archHalf - 3 * proj.scale, archTopY + 4 * proj.scale);
+      ctx.stroke();
+
+      // Chevron light panels on gantry
+      ctx.fillStyle = ARCADE_COLORS.cyan;
+      const panelW = Math.max(6, 16 * proj.scale);
+      const panelH = Math.max(3, 7 * proj.scale);
+      ctx.fillRect(archCenter - panelW * 1.8, archTopY - panelH / 2, panelW, panelH);
+      ctx.fillRect(archCenter + panelW * 0.8, archTopY - panelH / 2, panelW, panelH);
       ctx.restore();
       return;
     }
 
-    let color: string = ARCADE_COLORS.rose;
-    let labelPrefix = '';
-    if (obs.kind === 'POWER_UP') {
-      color = ARCADE_COLORS.emerald;
-      labelPrefix = 'PWR ';
-    } else if (obs.kind === 'STEER_LEFT') {
-      color = ARCADE_COLORS.amber;
-      labelPrefix = '<< ';
-    } else if (obs.kind === 'STEER_RIGHT') {
-      color = ARCADE_COLORS.amber;
-      labelPrefix = '>> ';
-    } else if (obs.kind === 'BRAKE_ZONE') {
-      color = ARCADE_COLORS.orange;
-      labelPrefix = 'BRAKE ';
-    } else if (obs.kind === 'DRIFT_ZONE') {
-      color = ARCADE_COLORS.purple;
-      labelPrefix = 'DRIFT ';
+    if (obs.kind === 'HAZARD' && obs.hazardType === 'OIL_SLICK') {
+      // Iridescent oval oil slick on asphalt
+      ctx.save();
+      ctx.translate(proj.x, proj.y - 3 * proj.scale);
+      if (typeof ctx.scale === 'function') {
+        ctx.scale(1, 0.36);
+      }
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#7c3aed';
+      ctx.lineWidth = Math.max(1.5, 2 * proj.scale);
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.beginPath();
+      ctx.arc(-w * 0.12, -w * 0.08, w * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.restore();
+      return;
     }
 
-    ctx.fillStyle = '#111827';
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 6;
-    ctx.beginPath();
-    ctx.roundRect(proj.x - w / 2, proj.y - h, w, h, 6 * proj.scale);
-    ctx.fill();
+    if (obs.kind === 'HAZARD' && obs.hazardType === 'DRONE') {
+      // Hovering twin-rotor hazard drone + ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.fillRect(proj.x - w * 0.35, proj.y - 4 * proj.scale, w * 0.7, 5 * proj.scale);
 
+      const droneY = proj.y - h * 0.95;
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = ARCADE_COLORS.rose;
+      ctx.lineWidth = Math.max(1.5, 2 * proj.scale);
+      ctx.beginPath();
+      ctx.moveTo(proj.x - w * 0.42, droneY);
+      ctx.lineTo(proj.x - w * 0.2, droneY - h * 0.32);
+      ctx.lineTo(proj.x + w * 0.2, droneY - h * 0.32);
+      ctx.lineTo(proj.x + w * 0.42, droneY);
+      ctx.lineTo(proj.x, droneY + h * 0.24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotors & beacon
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(proj.x - w * 0.48, droneY - h * 0.4, w * 0.24, Math.max(2, 3 * proj.scale));
+      ctx.fillRect(proj.x + w * 0.24, droneY - h * 0.4, w * 0.24, Math.max(2, 3 * proj.scale));
+      ctx.fillStyle = ARCADE_COLORS.rose;
+      ctx.beginPath();
+      ctx.arc(proj.x, droneY, Math.max(2.5, 4.5 * proj.scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (obs.kind === 'HAZARD') {
+      // Concrete/steel Jersey BARRIER with diagonal hazard stripes
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = ARCADE_COLORS.rose;
+      ctx.lineWidth = Math.max(1.5, 2.2 * proj.scale);
+      ctx.beginPath();
+      ctx.moveTo(proj.x - w * 0.52, proj.y);
+      ctx.lineTo(proj.x - w * 0.42, proj.y - h);
+      ctx.lineTo(proj.x + w * 0.42, proj.y - h);
+      ctx.lineTo(proj.x + w * 0.52, proj.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Hazard chevron bars
+      ctx.fillStyle = ARCADE_COLORS.rose;
+      ctx.fillRect(proj.x - w * 0.34, proj.y - h * 0.72, w * 0.22, h * 0.28);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(proj.x - w * 0.08, proj.y - h * 0.72, w * 0.16, h * 0.28);
+      ctx.fillStyle = ARCADE_COLORS.rose;
+      ctx.fillRect(proj.x + w * 0.12, proj.y - h * 0.72, w * 0.22, h * 0.28);
+      ctx.restore();
+      return;
+    }
+
+    // Trackside / lane tactical markers (POWER_UP, STEER_LEFT/RIGHT, BRAKE_ZONE, DRIFT_ZONE)
+    ctx.fillStyle = '#0f172a';
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1.5, 2.2 * proj.scale);
+    ctx.fillRect(proj.x - w * 0.45, proj.y - h * 0.85, w * 0.9, h * 0.85);
+    ctx.beginPath();
+    ctx.moveTo(proj.x - w * 0.45, proj.y - h * 0.85);
+    ctx.lineTo(proj.x + w * 0.45, proj.y - h * 0.85);
+    ctx.lineTo(proj.x + w * 0.45, proj.y);
+    ctx.lineTo(proj.x - w * 0.45, proj.y);
+    ctx.closePath();
     ctx.stroke();
 
-    // Accent strip along top edge of obstacle
-    ctx.shadowBlur = 0;
     ctx.fillStyle = color;
-    ctx.fillRect(proj.x - w * 0.36, proj.y - h + 4 * proj.scale, w * 0.72, Math.max(2, 4 * proj.scale));
-
-    const fullText = `${labelPrefix}${obs.prompt}`;
-    const typedHighlight = obs.typedIndex > 0 ? labelPrefix.length + obs.typedIndex : 0;
-    this.renderPromptBadge(
-      ctx,
-      proj.x,
-      proj.y - h - 12 * proj.scale,
-      fullText,
-      typedHighlight,
-      color,
-      proj.scale
-    );
-
+    ctx.fillRect(proj.x - w * 0.34, proj.y - h * 0.72, w * 0.68, Math.max(2, 4 * proj.scale));
     ctx.restore();
+  }
+
+  private renderUpcomingObstacleBadges(
+    ctx: CanvasRenderingContext2D,
+    obstacles: readonly RacerObstacleEntity[],
+    curvature: number,
+    lockedTargetId: number | null,
+    viewportScale: number
+  ): void {
+    // Cap road badges to the nearest 2 upcoming threats (<= 165m)
+    const candidates = obstacles
+      .filter((o) => o.distanceAheadMeters >= 0 && o.distanceAheadMeters <= 165)
+      .sort((a, b) => a.distanceAheadMeters - b.distanceAheadMeters)
+      .slice(0, 2);
+
+    if (candidates.length === 0) {
+      return;
+    }
+
+    const laidOut = candidates.map((obs) => {
+      const laneOffset = obs.kind === 'NITRO_GATE' ? 0 : obs.lane === 0 ? -0.62 : obs.lane === 2 ? 0.62 : 0;
+      const proj = this.projectPoint(obs.distanceAheadMeters, laneOffset, curvature);
+      const baseY =
+        obs.kind === 'NITRO_GATE'
+          ? proj.y - 88 * proj.scale
+          : proj.y - 44 * proj.scale - 14;
+      const { color, actionChip } = this.getObstacleVisuals(obs);
+      return {
+        obs,
+        x: Math.max(90, Math.min(910, proj.x)),
+        y: Math.max(76, Math.min(520, baseY)),
+        scale: proj.scale,
+        color,
+        actionChip,
+      };
+    });
+
+    // Enforce >= 32px vertical separation between the 2 nearest badges
+    if (laidOut.length === 2) {
+      const near = laidOut[0]!;
+      const far = laidOut[1]!;
+      if (Math.abs(near.y - far.y) < 32) {
+        far.y = near.y >= 108 ? near.y - 36 : near.y + 36;
+      }
+    }
+
+    // Draw far -> near so nearest badge renders on top
+    for (let i = laidOut.length - 1; i >= 0; i--) {
+      const item = laidOut[i]!;
+      const isLocked = item.obs.id === lockedTargetId;
+      const fontSize = Math.max(12, Math.round(14 * Math.min(1.1, Math.max(0.76, item.scale))));
+      this.plateRenderer.renderPlate(ctx, {
+        x: item.x,
+        y: item.y,
+        word: item.obs.prompt,
+        typedIndex: item.obs.typedIndex,
+        accentColor: item.color,
+        isLocked,
+        isMistake: false,
+        badgeText: item.actionChip,
+        badgeColor: item.color,
+        baseFontSize: isLocked ? Math.max(15, fontSize) : fontSize,
+        viewportScale,
+      });
+    }
   }
 
   private renderRivalCar(
@@ -375,43 +572,55 @@ export class TypingRacerRenderer implements IGameRenderer {
     curvature: number
   ): void {
     const proj = this.projectPoint(rival.distanceMeters, rival.lateralOffset, curvature);
-    const w = 64 * proj.scale;
+    const w = 66 * proj.scale;
     const h = 34 * proj.scale;
 
     ctx.save();
-    // Car chassis
+    // Dynamic cast shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+    ctx.fillRect(proj.x - w * 0.54, proj.y - 2 * proj.scale, w * 1.08, 6 * proj.scale);
+
+    // Rear tires
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(proj.x - w * 0.5, proj.y - h * 0.42, w * 0.14, h * 0.42);
+    ctx.fillRect(proj.x + w * 0.36, proj.y - h * 0.42, w * 0.14, h * 0.42);
+
+    // Sculpted GT chassis
     ctx.fillStyle = rival.accentColor;
-    ctx.shadowColor = rival.accentColor;
-    ctx.shadowBlur = 6;
     ctx.beginPath();
-    ctx.moveTo(proj.x - w * 0.5, proj.y);
-    ctx.lineTo(proj.x - w * 0.36, proj.y - h);
-    ctx.lineTo(proj.x + w * 0.36, proj.y - h);
-    ctx.lineTo(proj.x + w * 0.5, proj.y);
+    ctx.moveTo(proj.x - w * 0.48, proj.y - h * 0.1);
+    ctx.lineTo(proj.x - w * 0.36, proj.y - h * 0.72);
+    ctx.lineTo(proj.x - w * 0.22, proj.y - h);
+    ctx.lineTo(proj.x + w * 0.22, proj.y - h);
+    ctx.lineTo(proj.x + w * 0.36, proj.y - h * 0.72);
+    ctx.lineTo(proj.x + w * 0.48, proj.y - h * 0.1);
     ctx.closePath();
     ctx.fill();
 
-    // Canopy
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(proj.x - w * 0.22, proj.y - h * 0.85, w * 0.44, h * 0.42);
+    // Rear GT wing
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(proj.x - w * 0.46, proj.y - h * 0.78, w * 0.92, h * 0.12);
 
-    // Taillights
+    // Canopy glass
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(proj.x - w * 0.22, proj.y - h * 0.9, w * 0.44, h * 0.32);
+
+    // Full-width brake-light bar
     ctx.fillStyle = ARCADE_COLORS.rose;
-    ctx.fillRect(proj.x - w * 0.42, proj.y - h * 0.25, w * 0.16, h * 0.16);
-    ctx.fillRect(proj.x + w * 0.26, proj.y - h * 0.25, w * 0.16, h * 0.16);
+    ctx.fillRect(proj.x - w * 0.38, proj.y - h * 0.28, w * 0.76, Math.max(2, h * 0.12));
 
     if (rival.nitroActive) {
       ctx.fillStyle = ARCADE_COLORS.cyan;
       ctx.beginPath();
-      ctx.arc(proj.x, proj.y + 4 * proj.scale, 8 * proj.scale, 0, Math.PI * 2);
+      ctx.arc(proj.x - w * 0.16, proj.y + 2 * proj.scale, 5 * proj.scale, 0, Math.PI * 2);
+      ctx.arc(proj.x + w * 0.16, proj.y + 2 * proj.scale, 5 * proj.scale, 0, Math.PI * 2);
       ctx.fill();
     }
 
     if (proj.scale > 0.38) {
-      ctx.font = `bold ${Math.round(11 * Math.min(1.1, proj.scale))}px monospace`;
+      ctx.font = `700 ${Math.round(11 * Math.min(1.1, proj.scale))}px monospace`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = ARCADE_COLORS.white;
+      ctx.fillStyle = '#e2e8f0';
       ctx.fillText(`#${rival.rank} ${rival.name}`, proj.x, proj.y - h - 8 * proj.scale);
     }
     ctx.restore();
@@ -431,65 +640,82 @@ export class TypingRacerRenderer implements IGameRenderer {
 
     ctx.save();
     ctx.translate(carX, carY);
+
+    // Dynamic car cast shadow beneath chassis
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.58)';
+    ctx.fillRect(-48, 12, 96, 28);
+
     ctx.rotate(steerAngle);
 
-    // Nitro afterburner flames
+    // Subtle dual exhaust cones
     if (renderState.nitroActive) {
-      const flicker = reducedMotion ? 1 : 0.85 + Math.sin(this.animTime * 42) * 0.25;
+      const flicker = reducedMotion ? 1 : 0.85 + Math.sin(this.animTime * 42) * 0.22;
       ctx.fillStyle = ARCADE_COLORS.cyan;
-      ctx.shadowColor = ARCADE_COLORS.cyan;
-      ctx.shadowBlur = 10;
-      for (const ex of [-18, 18]) {
+      for (const ex of [-16, 16]) {
         ctx.beginPath();
-        ctx.moveTo(ex - 9, 28);
-        ctx.lineTo(ex, 28 + 38 * flicker);
-        ctx.lineTo(ex + 9, 28);
+        ctx.moveTo(ex - 7, 30);
+        ctx.lineTo(ex, 30 + 32 * flicker);
+        ctx.lineTo(ex + 7, 30);
         ctx.closePath();
         ctx.fill();
       }
     }
 
-    // Wheels
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#070a12';
-    ctx.fillRect(-46, -24, 12, 22);
-    ctx.fillRect(34, -24, 12, 22);
-    ctx.fillRect(-48, 8, 13, 24);
-    ctx.fillRect(35, 8, 13, 24);
+    // Steering front wheels
+    const wheelTurn = steerAngle * 1.35;
+    for (const wx of [-40, 40]) {
+      ctx.save();
+      ctx.translate(wx, -16);
+      ctx.rotate(wheelTurn);
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(-6, -11, 12, 22);
+      ctx.restore();
+    }
 
-    // Car body
+    // Rear wide tires
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(-48, 10, 14, 24);
+    ctx.fillRect(34, 10, 14, 24);
+
+    // Sculpted GT Car body
     ctx.fillStyle = '#111827';
     ctx.strokeStyle = theme.accentColor;
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = theme.accentColor;
-    ctx.shadowBlur = 8;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(-36, 30);
-    ctx.lineTo(-28, -32);
-    ctx.lineTo(0, -44);
-    ctx.lineTo(28, -32);
+    ctx.lineTo(-34, -8);
+    ctx.lineTo(-26, -34);
+    ctx.lineTo(0, -46);
+    ctx.lineTo(26, -34);
+    ctx.lineTo(34, -8);
     ctx.lineTo(36, 30);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Windshield & neon spine
-    ctx.fillStyle = theme.accentColor;
+    // Windshield & roof aero spine
+    ctx.fillStyle = '#1e293b';
     ctx.beginPath();
-    ctx.moveTo(-16, -20);
-    ctx.lineTo(0, -32);
-    ctx.lineTo(16, -20);
-    ctx.lineTo(12, 6);
-    ctx.lineTo(-12, 6);
+    ctx.moveTo(-17, -20);
+    ctx.lineTo(0, -33);
+    ctx.lineTo(17, -20);
+    ctx.lineTo(13, 6);
+    ctx.lineTo(-13, 6);
     ctx.closePath();
     ctx.fill();
 
-    // Brake / taillights
-    ctx.fillStyle = player?.braking ? '#e55368' : ARCADE_COLORS.rose;
-    ctx.shadowColor = '#e55368';
-    ctx.shadowBlur = player?.braking ? 10 : 4;
-    ctx.fillRect(-30, 22, 16, 6);
-    ctx.fillRect(14, 22, 16, 6);
+    ctx.fillStyle = theme.accentColor;
+    ctx.fillRect(-2, -30, 4, 34);
+
+    // Rear GT wing
+    ctx.fillStyle = '#0b1220';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-38, 22, 76, 7);
+
+    // Full-width LED brake-light bar
+    ctx.fillStyle = player?.braking ? '#fb7185' : '#e11d48';
+    ctx.fillRect(-28, 24, 56, player?.braking ? 5 : 3.5);
 
     // Misfire sparks
     if ((player?.misfireTimerSec ?? 0) > 0) {
@@ -503,58 +729,15 @@ export class TypingRacerRenderer implements IGameRenderer {
       ctx.stroke();
     }
 
-    // Holo Shield bubble
+    // Holo Shield rim
     if (player?.shieldActive) {
       ctx.strokeStyle = ARCADE_COLORS.emerald;
-      ctx.fillStyle = 'rgba(78, 196, 139, 0.10)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(0, -4, 54, 48, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(0, -6, 52, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.restore();
-  }
-
-  private renderPromptBadge(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    text: string,
-    typedCount: number,
-    accentColor: string,
-    scale: number
-  ): void {
-    const fontSize = Math.max(11, Math.round(14 * Math.min(1.15, Math.max(0.7, scale))));
-    ctx.save();
-    ctx.font = `bold ${fontSize}px monospace`;
-    const metrics = ctx.measureText(text);
-    const padX = 10;
-    const boxW = metrics.width + padX * 2;
-    const boxH = fontSize + 10;
-
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.92)';
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(x - boxW / 2, y - boxH / 2, boxW, boxH, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const startX = x - metrics.width / 2;
-    const typed = text.slice(0, typedCount);
-    const remaining = text.slice(typedCount);
-
-    if (typed.length > 0) {
-      ctx.fillStyle = ARCADE_COLORS.emerald;
-      ctx.fillText(typed, startX, y);
-    }
-    const typedW = ctx.measureText(typed).width;
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(remaining, startX + typedW, y);
     ctx.restore();
   }
 
@@ -573,111 +756,6 @@ export class TypingRacerRenderer implements IGameRenderer {
       ctx.lineTo(x1 + side * 26, y1 + 52);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  private renderRacingHud(
-    ctx: CanvasRenderingContext2D,
-    renderState: Extract<GameSpecificRenderState, { gameId: 'typing-racer' }>,
-    theme: TrackEnvironmentTheme,
-    speedKmh: number,
-    nitroPct: number,
-    nitroActive: boolean
-  ): void {
-    const { snapshot, player, track } = renderState;
-    const rpm = player?.rpm ?? 2200;
-    const gear = player?.gear ?? 1;
-
-    ctx.save();
-
-    // Top-center race status bar (Position, Lap/Stage, Progress)
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.88)';
-    ctx.strokeStyle = theme.accentColor;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(240, 14, 520, 48, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.font = 'bold 14px monospace';
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = ARCADE_COLORS.amber;
-    const posText =
-      track?.racerMode === 'TIME_TRIAL'
-        ? `TIME ${snapshot.timeRemainingSec ?? 0}s`
-        : `POS ${snapshot.positionRank ?? 1}/5`;
-    ctx.fillText(posText, 258, 38);
-
-    ctx.fillStyle = ARCADE_COLORS.white;
-    const lapText =
-      track?.racerMode === 'ENDLESS_DRIVE'
-        ? `DIST ${Math.round(snapshot.distanceMeters ?? 0)}m`
-        : track?.racerMode === 'CHAMPIONSHIP'
-          ? `STAGE ${track.stage}/${track.totalStages} · LAP ${track.lap}/${track.totalLaps}`
-          : `LAP ${track?.lap ?? 1}/${track?.totalLaps ?? 2}`;
-    ctx.fillText(lapText, 365, 38);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = theme.accentColor;
-    ctx.fillText(`${theme.name.toUpperCase()} · ${snapshot.raceProgressPct ?? 0}%`, 742, 38);
-
-    // Bottom-right Speedometer & RPM
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.88)';
-    ctx.strokeStyle = nitroActive ? ARCADE_COLORS.cyan : theme.accentColor;
-    ctx.beginPath();
-    ctx.roundRect(790, 565, 192, 118, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.font = 'bold 34px monospace';
-    ctx.fillText(`${speedKmh}`, 925, 608);
-    ctx.font = 'bold 12px monospace';
-    ctx.fillStyle = theme.accentColor;
-    ctx.fillText('KM/H', 968, 612);
-    ctx.fillStyle = ARCADE_COLORS.amber;
-    ctx.fillText(`GEAR ${gear}`, 968, 636);
-
-    // RPM Bar
-    const rpmPct = Math.min(1, Math.max(0, (rpm - 900) / 8100));
-    ctx.fillStyle = '#161f33';
-    ctx.fillRect(808, 654, 158, 10);
-    ctx.fillStyle = rpmPct > 0.85 ? ARCADE_COLORS.rose : rpmPct > 0.6 ? ARCADE_COLORS.amber : ARCADE_COLORS.emerald;
-    ctx.fillRect(808, 654, 158 * rpmPct, 10);
-
-    // Bottom-left Nitro Meter
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.88)';
-    ctx.strokeStyle = nitroActive ? ARCADE_COLORS.cyan : '#2d3a52';
-    ctx.beginPath();
-    ctx.roundRect(18, 595, 200, 88, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillStyle = nitroActive ? ARCADE_COLORS.cyan : ARCADE_COLORS.white;
-    ctx.fillText(nitroActive ? 'NITRO SURGE ACTIVE' : `NITRO ${nitroPct}%`, 32, 620);
-
-    ctx.fillStyle = '#161f33';
-    ctx.fillRect(32, 636, 172, 14);
-    ctx.fillStyle = nitroActive ? ARCADE_COLORS.cyan : ARCADE_COLORS.orange;
-    ctx.fillRect(32, 636, 172 * (Math.min(100, Math.max(0, nitroPct)) / 100), 14);
-
-    // Active Drive Prompt (center bottom)
-    if (snapshot.currentPrompt) {
-      this.renderPromptBadge(
-        ctx,
-        500,
-        664,
-        snapshot.currentPrompt,
-        snapshot.currentPromptTypedIndex ?? 0,
-        theme.accentColor,
-        1.15
-      );
-    }
-
     ctx.restore();
   }
 }

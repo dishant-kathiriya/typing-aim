@@ -13,6 +13,7 @@ export interface ResultsPanelProps {
   newRecords: NewRecordFlags;
   xpReward?: XpRewardSummary | null;
   newAchievements?: readonly AchievementUnlock[];
+  priorBestScore?: number;
 }
 
 export function ResultsPanel({
@@ -20,9 +21,12 @@ export function ResultsPanel({
   newRecords,
   xpReward,
   newAchievements = [],
+  priorBestScore,
 }: ResultsPanelProps) {
   const isVictory = result.outcome === 'COMPLETED' || result.outcome === 'RACE_FINISHED';
-  const gameMeta = result.gameId ? GAME_METADATA_CATALOG[result.gameId] : GAME_METADATA_CATALOG['typing-arena'];
+  const gameMeta = result.gameId
+    ? GAME_METADATA_CATALOG[result.gameId]
+    : GAME_METADATA_CATALOG['typing-arena'];
   const contentMeta = result.contentCategory
     ? CONTENT_CATEGORY_META[result.contentCategory]
     : CONTENT_CATEGORY_META.mixed;
@@ -34,6 +38,8 @@ export function ResultsPanel({
   if (newRecords.longestCombo) recordBadges.push('NEW COMBO');
 
   const gm = result.gameMetrics;
+  const scoreDelta =
+    priorBestScore !== undefined && priorBestScore > 0 ? result.score - priorBestScore : null;
 
   return (
     <div className="results-panel">
@@ -67,79 +73,93 @@ export function ResultsPanel({
         )}
       </div>
 
-      <div className="results-score-hero">
-        <span className="hud-label">FINAL SCORE</span>
-        <span className="hero-score-val">{result.score}</span>
+      {/* 3-Column Hero Debrief */}
+      <div className="results-hero-trio">
+        <div className="results-hero-card">
+          <span className="hud-label">NET WPM</span>
+          <span className="hero-trio-val hud-cyan stat-tabular">{result.netWpm}</span>
+          <span className="hero-trio-sub stat-tabular">Raw {result.rawWpm} WPM</span>
+        </div>
+        <div className="results-hero-card">
+          <span className="hud-label">ACCURACY</span>
+          <span className="hero-trio-val hud-lime stat-tabular">{result.accuracy}%</span>
+          <span className="hero-trio-sub stat-tabular">{result.mistakes} mistakes</span>
+        </div>
+        <div className="results-hero-card results-hero-primary">
+          <span className="hud-label">SCORE</span>
+          <span className="hero-score-val stat-tabular">{result.score}</span>
+          {scoreDelta !== null && (
+            <span className={`hero-trio-sub stat-tabular ${scoreDelta >= 0 ? 'hud-lime' : ''}`}>
+              {scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta} vs prior best
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="results-grid">
         <div className="result-stat">
-          <span className="hud-label">NET WPM</span>
-          <span className="hud-value hud-cyan">{result.netWpm}</span>
+          <span className="hud-label">AVG REACTION</span>
+          <span className="hud-value hud-cyan stat-tabular">
+            {result.avgReactionMs !== null && result.avgReactionMs > 0
+              ? `${Math.round(result.avgReactionMs)} ms`
+              : '—'}
+          </span>
         </div>
         <div className="result-stat">
           <span className="hud-label">NET CPM</span>
-          <span className="hud-value">{result.netCpm}</span>
-        </div>
-        <div className="result-stat">
-          <span className="hud-label">ACCURACY</span>
-          <span className="hud-value hud-lime">{result.accuracy}%</span>
+          <span className="hud-value stat-tabular">{result.netCpm}</span>
         </div>
         <div className="result-stat">
           <span className="hud-label">HIGHEST COMBO</span>
-          <span className="hud-value hud-purple">{result.maxCombo}x</span>
+          <span className="hud-value hud-purple stat-tabular">{result.maxCombo}x</span>
         </div>
         <div className="result-stat">
           <span className="hud-label">PROMPTS CLEARED</span>
-          <span className="hud-value">{result.wordsDestroyed}</span>
+          <span className="hud-value stat-tabular">{result.wordsDestroyed}</span>
         </div>
         <div className="result-stat">
           <span className="hud-label">MISSED</span>
-          <span className="hud-value hud-orange">{result.targetsMissed}</span>
+          <span className="hud-value hud-orange stat-tabular">{result.targetsMissed}</span>
         </div>
         <div className="result-stat">
           <span className="hud-label">DURATION</span>
-          <span className="hud-value">{result.durationSec}s</span>
-        </div>
-        <div className="result-stat">
-          <span className="hud-label">MISTAKES</span>
-          <span className="hud-value">{result.mistakes}</span>
+          <span className="hud-value stat-tabular">{result.durationSec}s</span>
         </div>
 
         {gm?.topSpeedKmh !== undefined && (
           <div className="result-stat">
             <span className="hud-label">TOP SPEED</span>
-            <span className="hud-value hud-cyan">{Math.round(gm.topSpeedKmh)} km/h</span>
+            <span className="hud-value hud-cyan stat-tabular">{Math.round(gm.topSpeedKmh)} km/h</span>
           </div>
         )}
         {gm?.raceRank !== undefined && (
           <div className="result-stat">
             <span className="hud-label">RACE RANK</span>
-            <span className="hud-value hud-orange">#{gm.raceRank}</span>
+            <span className="hud-value hud-orange stat-tabular">#{gm.raceRank}</span>
           </div>
         )}
         {gm?.maxDepthMeters !== undefined && (
           <div className="result-stat">
             <span className="hud-label">MAX DEPTH</span>
-            <span className="hud-value hud-cyan">{Math.round(gm.maxDepthMeters)}m</span>
+            <span className="hud-value hud-cyan stat-tabular">{Math.round(gm.maxDepthMeters)}m</span>
           </div>
         )}
         {gm?.treasuresCollected !== undefined && (
           <div className="result-stat">
             <span className="hud-label">TREASURES</span>
-            <span className="hud-value hud-orange">{gm.treasuresCollected}</span>
+            <span className="hud-value hud-orange stat-tabular">{gm.treasuresCollected}</span>
           </div>
         )}
         {gm?.distanceMeters !== undefined && (
           <div className="result-stat">
             <span className="hud-label">DISTANCE</span>
-            <span className="hud-value hud-lime">{Math.round(gm.distanceMeters)}m</span>
+            <span className="hud-value hud-lime stat-tabular">{Math.round(gm.distanceMeters)}m</span>
           </div>
         )}
         {gm?.maxWaveReached !== undefined && (
           <div className="result-stat">
             <span className="hud-label">MAX WAVE</span>
-            <span className="hud-value hud-purple">{gm.maxWaveReached}</span>
+            <span className="hud-value hud-purple stat-tabular">{gm.maxWaveReached}</span>
           </div>
         )}
       </div>

@@ -84,7 +84,25 @@ export type DifficultySetting =
   | 'EXPERT'
   | 'ADAPTIVE';
 
-export type ArcadeTheme = 'neon-arcade' | 'cyber-violet' | 'solar-flare';
+export type ArcadeTheme =
+  | 'neon-arcade'
+  | 'cyber-violet'
+  | 'solar-flare'
+  | 'vscode-adaptive';
+
+export type KeystrokeSoundProfile = 'tactile' | 'arcade' | 'off';
+
+export type HudDensity = 'compact' | 'standard';
+
+export interface LastGameRunPreset {
+  mode: GameMode;
+  contentCategory: ContentCategory;
+  durationSec: number;
+  targetWave: number;
+  difficulty: DifficultySetting;
+  trackId?: string;
+  environmentId?: string;
+}
 
 export type ResetScope = 'RECORDS' | 'HISTORY' | 'PROGRESSION' | 'ALL';
 
@@ -106,6 +124,12 @@ export interface UserSettings {
   lastSelectedGame: GameId;
   autoPauseOnBlur: boolean;
   showComboPopups: boolean;
+
+  // v3.1 additions
+  calmEffectsMode: boolean;
+  keystrokeSound: KeystrokeSoundProfile;
+  hudDensity: HudDensity;
+  lastRunByGame: Partial<Record<GameId, LastGameRunPreset>>;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -114,7 +138,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   masterVolume: 0.7,
   difficulty: 'NORMAL',
   visualEffects: true,
-  screenShake: true,
+  screenShake: false,
   reducedMotion: false,
   theme: 'neon-arcade',
   keyboardVisualization: false,
@@ -123,6 +147,10 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   lastSelectedGame: 'typing-arena',
   autoPauseOnBlur: true,
   showComboPopups: true,
+  calmEffectsMode: false,
+  keystrokeSound: 'tactile',
+  hudDensity: 'compact',
+  lastRunByGame: {},
 };
 
 export interface PlayerProfile {

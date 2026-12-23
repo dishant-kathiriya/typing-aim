@@ -14,23 +14,27 @@ import {
 import { ARCADE_COLORS, type EffectsManager } from './EffectsManager';
 import type { IGameRenderer } from './IGameRenderer';
 import { ParticleRenderer } from './ParticleRenderer';
+import { TargetPlateRenderer } from './TargetPlateRenderer';
+import { applyWorldTransformAndClip, computeViewportTransform } from './ViewportMath';
 
 interface SkylineBuilding {
   x: number;
   width: number;
   height: number;
-  layer: 0 | 1;
+  layer: 0 | 1 | 2;
 }
 
-const BUILDING_COUNT = 18;
-const BUILDING_SPACING = 82;
+const BUILDING_COUNT = 21;
+const BUILDING_SPACING = 76;
 const BUILDING_SPAN = BUILDING_COUNT * BUILDING_SPACING;
-const FLOOR_GRID_SPACING = 64;
+const FLOOR_JOINT_SPACING = 64;
 
 export class CyberRunnerRenderer implements IGameRenderer {
   private readonly particles = new ParticleRenderer();
+  private readonly plateRenderer = new TargetPlateRenderer();
   private readonly buildings: SkylineBuilding[] = [];
   private skylineFarOffset = 0;
+  private skylineMidOffset = 0;
   private skylineNearOffset = 0;
   private floorGridOffset = 0;
   private lastSpeedMps: number = CYBER_RUNNER_CONSTANTS.BASE_SPEED_MPS;
@@ -40,9 +44,9 @@ export class CyberRunnerRenderer implements IGameRenderer {
     for (let i = 0; i < BUILDING_COUNT; i++) {
       this.buildings.push({
         x: i * BUILDING_SPACING,
-        width: 48 + ((i * 29) % 44),
-        height: 95 + ((i * 53) % 190),
-        layer: i % 2 === 0 ? 0 : 1,
+        width: 46 + ((i * 29) % 42),
+        height: 85 + ((i * 53) % 185),
+        layer: (i % 3) as 0 | 1 | 2,
       });
     }
   }
@@ -51,14 +55,15 @@ export class CyberRunnerRenderer implements IGameRenderer {
     if (!Number.isFinite(dt) || dt <= 0) {
       return;
     }
-    this.animTime += dt;
     if (reducedMotion) {
       return;
     }
+    this.animTime += dt;
     const basePxPerSec = 220 * Math.max(1, this.lastSpeedMps / CYBER_RUNNER_CONSTANTS.BASE_SPEED_MPS);
-    this.skylineFarOffset = (this.skylineFarOffset + dt * basePxPerSec * 0.35) % BUILDING_SPAN;
-    this.skylineNearOffset = (this.skylineNearOffset + dt * basePxPerSec * 0.65) % BUILDING_SPAN;
-    this.floorGridOffset = (this.floorGridOffset + dt * basePxPerSec * 1.4) % FLOOR_GRID_SPACING;
+    this.skylineFarOffset = (this.skylineFarOffset + dt * basePxPerSec * 0.22) % BUILDING_SPAN;
+    this.skylineMidOffset = (this.skylineMidOffset + dt * basePxPerSec * 0.44) % BUILDING_SPAN;
+    this.skylineNearOffset = (this.skylineNearOffset + dt * basePxPerSec * 0.68) % BUILDING_SPAN;
+    this.floorGridOffset = (this.floorGridOffset + dt * basePxPerSec * 1.4) % FLOOR_JOINT_SPACING;
   }
 
   public render(
@@ -77,38 +82,43 @@ export class CyberRunnerRenderer implements IGameRenderer {
       return;
     }
 
-    const scaleX = canvasWidthPx / ENGINE_CONSTANTS.ARENA_WIDTH;
-    const scaleY = canvasHeightPx / ENGINE_CONSTANTS.ARENA_HEIGHT;
+    const viewport = computeViewportTransform(canvasWidthPx, canvasHeightPx);
     const shake = effects.getShakeOffset();
     const biome = RUNNER_BIOMES[renderState.biomeIndex] ?? RUNNER_BIOMES[0]!;
 
     ctx.save();
-    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Full-viewport architectural sky backdrop before centered world transform
+    const fullGrad = ctx.createLinearGradient(0, 0, 0, canvasHeightPx);
+    fullGrad.addColorStop(0, biome.skyTop);
+    fullGrad.addColorStop(0.75, biome.skyBottom);
+    fullGrad.addColorStop(1, '#060913');
+    ctx.fillStyle = fullGrad;
+    ctx.fillRect(0, 0, canvasWidthPx, canvasHeightPx);
+
+    applyWorldTransformAndClip(ctx, viewport);
     if (shake.x !== 0 || shake.y !== 0) {
       ctx.translate(shake.x, shake.y);
     }
 
-    // 1. Biome skyline & neon rooftop track
+    // 1. 3-layer architectural skyline & steel-and-concrete rooftop track
     if (Number.isFinite(renderState.speedMps) && renderState.speedMps > 0) {
       this.lastSpeedMps = renderState.speedMps;
     }
     this.renderBiomeBackdrop(ctx, biome, reducedMotion);
 
-    // 2. Obstacles & prompt badges
+    // 2. Grounded industrial obstacles & clamped TargetPlateRenderer pills (when obs.x <= 1000)
     for (let i = 0; i < renderState.obstacles.length; i++) {
-      this.renderObstacle(ctx, renderState.obstacles[i]!);
+      this.renderObstacle(ctx, renderState.obstacles[i]!, viewport.scale);
     }
 
-    // 3. Animated cyber-runner
+    // 3. Articulated multi-segment parkour runner
     this.renderRunner(ctx, renderState.runner, biome, reducedMotion);
 
     // 4. Particles, shockwaves, floating text & celebration banner
     this.particles.renderParticles(ctx, effects.getParticles());
     this.renderShockwaves(ctx, effects);
     this.particles.renderFloatingTexts(ctx, effects.getFloatingTexts());
-
-    // 5. Runner HUD
-    this.renderRunnerHud(ctx, renderState, biome);
 
     const celebration = effects.getCelebration();
     this.particles.renderCelebrationBanner(ctx, celebration.banner, celebration.timer);
@@ -135,7 +145,7 @@ export class CyberRunnerRenderer implements IGameRenderer {
     // Biome 1 (Orbital Skybridge) distant planet arc
     if (biome.index === 1) {
       ctx.save();
-      ctx.globalAlpha = 0.16;
+      ctx.globalAlpha = 0.14;
       ctx.fillStyle = biome.accentColor;
       ctx.beginPath();
       ctx.arc(760, 175, 115, 0, Math.PI * 2);
@@ -143,147 +153,172 @@ export class CyberRunnerRenderer implements IGameRenderer {
       ctx.restore();
     }
 
-    // Parallax neon skyline
-    for (let i = 0; i < this.buildings.length; i++) {
-      const b = this.buildings[i]!;
-      const layerOffset = b.layer === 0 ? this.skylineFarOffset : this.skylineNearOffset;
-      const rawX = b.x - layerOffset;
-      const x = rawX < -b.width ? rawX + BUILDING_SPAN : rawX;
-      const y = groundY - b.height;
+    // 3-layer architectural skyline
+    for (let layer = 0; layer <= 2; layer++) {
+      const layerOffset =
+        layer === 0
+          ? this.skylineFarOffset
+          : layer === 1
+            ? this.skylineMidOffset
+            : this.skylineNearOffset;
+      for (let i = 0; i < this.buildings.length; i++) {
+        const b = this.buildings[i]!;
+        if (b.layer !== layer) continue;
+        const rawX = b.x - layerOffset;
+        const x = rawX < -b.width ? rawX + BUILDING_SPAN : rawX;
+        const y = groundY - b.height;
 
-      ctx.save();
-      ctx.globalAlpha = b.layer === 0 ? 0.45 : 0.70;
-      ctx.fillStyle = biome.skylineColor;
-      ctx.fillRect(x, y, b.width, b.height);
+        ctx.save();
+        ctx.globalAlpha = layer === 0 ? 0.36 : layer === 1 ? 0.56 : 0.78;
+        ctx.fillStyle = biome.skylineColor;
+        ctx.fillRect(x, y, b.width, b.height);
 
-      ctx.strokeStyle = biome.gridColor;
-      ctx.globalAlpha = b.layer === 0 ? 0.12 : 0.22;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x, y, b.width, b.height);
-
-      // Neon rooftop strip
-      ctx.globalAlpha = b.layer === 0 ? 0.20 : 0.42;
-      ctx.fillStyle = biome.accentColor;
-      ctx.fillRect(x + 4, y + 6, Math.max(8, b.width - 8), 3);
-      ctx.restore();
+        // Subtle architectural cornice & window bands
+        ctx.globalAlpha = layer === 0 ? 0.14 : layer === 1 ? 0.24 : 0.36;
+        ctx.fillStyle = biome.accentColor;
+        ctx.fillRect(x + 4, y + 6, Math.max(8, b.width - 8), 2.5);
+        if (layer >= 1) {
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+          for (let wy = y + 18; wy < groundY - 24; wy += 22) {
+            ctx.fillRect(x + 8, wy, Math.max(6, b.width - 16), 3);
+          }
+        }
+        ctx.restore();
+      }
     }
 
-    // Rooftop track surface
-    ctx.fillStyle = '#090e1c';
+    // Foreground steel-and-concrete rooftop track at GROUND_Y = 540
+    ctx.fillStyle = '#0b111e';
     ctx.fillRect(0, groundY, w, h - groundY);
 
-    // Neon deck edge
-    ctx.save();
-    ctx.strokeStyle = biome.gridColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, groundY);
-    ctx.lineTo(w, groundY);
-    ctx.stroke();
+    // Concrete deck slab & caution striping
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, groundY, w, 14);
+    ctx.fillStyle = biome.gridColor;
+    ctx.fillRect(0, groundY, w, 3);
 
-    // Scrolling perspective floor grid lines
-    ctx.globalAlpha = 0.20;
-    ctx.lineWidth = 1;
+    // Caution stripe segments along deck edge
     const shift = reducedMotion ? 0 : this.floorGridOffset;
-    for (let gx = -shift; gx <= w + FLOOR_GRID_SPACING; gx += FLOOR_GRID_SPACING) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
+    for (let sx = -shift; sx <= w + FLOOR_JOINT_SPACING; sx += FLOOR_JOINT_SPACING) {
+      ctx.fillRect(sx, groundY + 6, 22, 4);
+    }
+
+    // Expansion joints across rooftop deck
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.lineWidth = 1.5;
+    for (let gx = -shift; gx <= w + FLOOR_JOINT_SPACING; gx += FLOOR_JOINT_SPACING) {
       ctx.beginPath();
-      ctx.moveTo(gx, groundY);
-      ctx.lineTo(gx - 90, h);
+      ctx.moveTo(gx, groundY + 14);
+      ctx.lineTo(gx - 48, h);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  private renderObstacle(ctx: CanvasRenderingContext2D, obs: RunnerObstacleEntity): void {
+  private renderObstacle(
+    ctx: CanvasRenderingContext2D,
+    obs: RunnerObstacleEntity,
+    viewportScale: number
+  ): void {
     const color = this.colorForObstacle(obs.kind);
     const badge = this.actionLabelForObstacle(obs);
 
     ctx.save();
     if (obs.kind === 'LASER_GATE') {
-      // Overhead drone emitter + downward cyan laser barrier
-      ctx.fillStyle = '#111827';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
-      ctx.fillRect(obs.x, obs.y, obs.width, 22);
-      ctx.strokeRect(obs.x, obs.y, obs.width, 22);
+      // Overhead industrial gantry emitter + downward laser curtain
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(obs.x, obs.y, obs.width, 20);
+      ctx.fillStyle = color;
+      ctx.fillRect(obs.x + 4, obs.y + 4, obs.width - 8, 4);
 
-      ctx.globalAlpha = 0.58;
+      ctx.globalAlpha = 0.45;
       ctx.fillStyle = color;
-      ctx.fillRect(obs.x + 10, obs.y + 22, obs.width - 20, obs.height - 22);
+      ctx.fillRect(obs.x + 14, obs.y + 20, obs.width - 28, obs.height - 20);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(obs.x + 22, obs.y + 20, 4, obs.height - 20);
+      ctx.fillRect(obs.x + obs.width - 26, obs.y + 20, 4, obs.height - 20);
     } else if (obs.kind === 'BARRIER_WALL') {
-      // Orange neon barrier wall
-      ctx.fillStyle = '#21140d';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
+      // Grounded concrete/steel industrial barrier with caution stripe
+      ctx.fillStyle = '#1e293b';
       ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
-      ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(obs.x, obs.y, obs.width, 8);
       ctx.fillStyle = color;
-      ctx.fillRect(obs.x + 6, obs.y + 8, obs.width - 12, 6);
+      ctx.fillRect(obs.x + 4, obs.y + 12, obs.width - 8, 7);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(obs.x + 6, obs.y + obs.height - 8, obs.width - 12, 8);
     } else if (obs.kind === 'FIREWALL_MECH') {
-      // Purple armored firewall mech
-      ctx.fillStyle = '#1c122b';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
-      ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
-      ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
-      ctx.fillStyle = '#c084fc';
-      ctx.fillRect(obs.x + 12, obs.y + 14, obs.width - 24, 10);
-    } else if (obs.kind === 'SKY_RAIL') {
-      // Lime elevated grind rail
-      ctx.fillStyle = '#0c2419';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
-      ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+      // Articulated security mech unit
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(obs.x + 6, obs.y + 6, obs.width - 12, obs.height - 24);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(obs.x + 12, obs.y + obs.height - 18, 10, 18);
+      ctx.fillRect(obs.x + obs.width - 22, obs.y + obs.height - 18, 10, 18);
       ctx.fillStyle = color;
-      ctx.fillRect(obs.x + 8, obs.y + 7, obs.width - 16, 6);
+      ctx.fillRect(obs.x + 14, obs.y + 14, obs.width - 28, 8);
+    } else if (obs.kind === 'SKY_RAIL') {
+      // Suspended monorail beam with support stanchions
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(obs.x + 14, obs.y + obs.height, 6, CYBER_RUNNER_CONSTANTS.GROUND_Y - (obs.y + obs.height));
+      ctx.fillRect(obs.x + obs.width - 20, obs.y + obs.height, 6, CYBER_RUNNER_CONSTANTS.GROUND_Y - (obs.y + obs.height));
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+      ctx.fillStyle = color;
+      ctx.fillRect(obs.x + 4, obs.y + 6, obs.width - 8, 5);
     } else {
-      // Power-up cyber-pod
+      // Power-up supply canister
       const cx = obs.x + obs.width / 2;
       const cy = obs.y + obs.height / 2;
-      ctx.fillStyle = '#19172b';
+      ctx.fillStyle = '#1e293b';
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(cx, cy, obs.width / 2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillRect(cx - 2, cy - 7, 4, 14);
+      ctx.fillRect(cx - 7, cy - 2, 14, 4);
     }
-
-    // Action tag + prompt pill above obstacle
-    const labelX = obs.x + obs.width / 2;
-    const labelY = obs.y - 30;
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = color;
-    ctx.fillText(badge, labelX, labelY - 16);
-
-    ctx.font = '700 14px "JetBrains Mono", monospace';
-    const textWidth = Math.max(46, ctx.measureText(obs.prompt).width + 20);
-    const pillX = labelX - textWidth / 2;
-    const pillY = labelY - 6;
-    ctx.fillStyle = obs.locked ? 'rgba(11, 16, 30, 0.96)' : 'rgba(7, 10, 18, 0.90)';
-    ctx.strokeStyle = obs.locked ? ARCADE_COLORS.amber : color;
-    ctx.lineWidth = obs.locked ? 2.5 : 1.5;
-    ctx.fillRect(pillX, pillY, textWidth, 24);
-    ctx.strokeRect(pillX, pillY, textWidth, 24);
-
-    // Typed prefix vs remaining text
-    const typed = obs.prompt.slice(0, obs.typedIndex);
-    const remaining = obs.prompt.slice(obs.typedIndex);
-    const fullW = ctx.measureText(obs.prompt).width;
-    const startX = labelX - fullW / 2;
-    ctx.textAlign = 'left';
-    if (typed.length > 0) {
-      ctx.fillStyle = ARCADE_COLORS.emerald;
-      ctx.fillText(typed, startX, pillY + 12);
-    }
-    const typedW = ctx.measureText(typed).width;
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(remaining, startX + typedW, pillY + 12);
-
     ctx.restore();
+
+    // Separate directional arrow badge above TargetPlateRenderer pill clamped to [12, 988] only once obs.x <= 1000
+    if (obs.x <= 1000) {
+      const baseFontSize = obs.locked ? 18 : 15;
+      const measured = this.plateRenderer.measurePlateSize(
+        ctx,
+        obs.prompt,
+        baseFontSize,
+        viewportScale
+      );
+      const halfW = measured.width / 2;
+      const minCenter = 12 + halfW;
+      const maxCenter = 988 - halfW;
+      const rawCenter = obs.x + obs.width / 2;
+      const clampedX =
+        minCenter <= maxCenter
+          ? Math.max(minCenter, Math.min(maxCenter, rawCenter))
+          : 500;
+      const pillY = Math.max(72, Math.min(640, obs.y - 26));
+
+      this.plateRenderer.renderPlate(ctx, {
+        x: clampedX,
+        y: pillY,
+        anchorX: rawCenter,
+        anchorY: obs.y,
+        word: obs.prompt,
+        typedIndex: obs.typedIndex,
+        accentColor: color,
+        isLocked: obs.locked,
+        isMistake: false,
+        badgeText: badge,
+        badgeColor: color,
+        baseFontSize,
+        viewportScale,
+      });
+    }
   }
 
   private renderRunner(
@@ -303,15 +338,14 @@ export class CyberRunnerRenderer implements IGameRenderer {
       ctx.save();
       ctx.strokeStyle = ARCADE_COLORS.emerald;
       ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(x, y - 34, 44, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Stumble or collision flash tint
-    const bodyColor =
+    const accent =
       runner.damageFlashTimerSec > 0
         ? ARCADE_COLORS.rose
         : runner.stumbleFlashTimerSec > 0
@@ -322,134 +356,122 @@ export class CyberRunnerRenderer implements IGameRenderer {
               ? ARCADE_COLORS.lime
               : biome.accentColor;
 
-    // Cyber-scarf / speed trail
+    // Motion scarf / trail
     if (!reducedMotion) {
       ctx.save();
-      ctx.strokeStyle = bodyColor;
-      ctx.globalAlpha = action === 'DASH' || action === 'RAIL' ? 0.75 : 0.42;
-      ctx.lineWidth = action === 'DASH' ? 6 : 4;
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = action === 'DASH' || action === 'RAIL' ? 0.65 : 0.35;
+      ctx.lineWidth = action === 'DASH' ? 5 : 3;
       ctx.beginPath();
-      ctx.moveTo(x - 8, y - 44);
-      ctx.lineTo(x - (action === 'DASH' ? 68 : 38), y - 40 + Math.sin(this.animTime * 16) * 5);
+      ctx.moveTo(x - 6, y - 48);
+      ctx.lineTo(x - (action === 'DASH' ? 64 : 34), y - 44 + Math.sin(this.animTime * 16) * 4);
       ctx.stroke();
       ctx.restore();
     }
 
-    ctx.strokeStyle = bodyColor;
-    ctx.fillStyle = '#111827';
-    ctx.lineWidth = 3;
+    // Articulated multi-segment parkour runner
+    ctx.strokeStyle = accent;
+    ctx.fillStyle = '#0f172a';
+    ctx.lineCap = 'round';
 
     if (action === 'SLIDE') {
-      // Low slide pose
-      ctx.fillRect(x - 24, y - 24, 46, 18);
-      ctx.strokeRect(x - 24, y - 24, 46, 18);
-      // Visor
-      ctx.fillStyle = ARCADE_COLORS.cyan;
-      ctx.fillRect(x + 12, y - 21, 10, 6);
-    } else {
-      const bob = action === 'RUN' && !reducedMotion ? Math.sin(runner.stridePhase * 2) * 3 : 0;
-      const lean = action === 'DASH' ? 10 : action === 'RAIL' ? 4 : 0;
-
-      // Torso
-      ctx.fillRect(x - 13 + lean * 0.4, y - 52 + bob, 26, 30);
-      ctx.strokeRect(x - 13 + lean * 0.4, y - 52 + bob, 26, 30);
-
-      // Head + Neon Visor
-      ctx.fillRect(x - 10 + lean * 0.6, y - 72 + bob, 22, 18);
-      ctx.strokeRect(x - 10 + lean * 0.6, y - 72 + bob, 22, 18);
-      ctx.fillStyle = ARCADE_COLORS.cyan;
-      ctx.fillRect(x + 2 + lean * 0.6, y - 67 + bob, 10, 6);
-
-      // Animated legs
-      const legSwing =
-        action === 'JUMP' || action === 'RAIL' || reducedMotion
-          ? 0
-          : Math.sin(runner.stridePhase) * 11;
+      // Low baseball-slide pose
+      ctx.lineWidth = 4;
+      // Extended front leg & bent rear leg
       ctx.beginPath();
-      ctx.moveTo(x - 4, y - 22 + bob);
-      ctx.lineTo(x - 8 + legSwing, y);
-      ctx.moveTo(x + 4, y - 22 + bob);
-      ctx.lineTo(x + 8 - legSwing, y);
+      ctx.moveTo(x - 4, y - 12);
+      ctx.lineTo(x + 24, y - 4);
+      ctx.moveTo(x - 4, y - 12);
+      ctx.lineTo(x - 20, y - 4);
       ctx.stroke();
-    }
+      // Reclined torso
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y - 12);
+      ctx.lineTo(x - 20, y - 24);
+      ctx.stroke();
+      // Head + visor
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(x - 22, y - 32, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = ARCADE_COLORS.cyan;
+      ctx.fillRect(x - 19, y - 34, 6, 4);
+    } else {
+      const bob = action === 'RUN' && !reducedMotion ? Math.sin(runner.stridePhase * 2) * 2.5 : 0;
+      const lean = action === 'DASH' ? 12 : action === 'RAIL' ? 5 : action === 'JUMP' ? 4 : 6;
+      const hipX = x - 2;
+      const hipY = y - 26 + bob;
+      const shoulderX = hipX + lean;
+      const shoulderY = hipY - 22;
 
-    ctx.restore();
-  }
+      // Legs (articulated thigh + shin)
+      const stride =
+        action === 'JUMP'
+          ? 0.85
+          : action === 'RAIL'
+            ? 0.45
+            : reducedMotion
+              ? 0.35
+              : Math.sin(runner.stridePhase);
 
-  private renderRunnerHud(
-    ctx: CanvasRenderingContext2D,
-    renderState: Extract<GameSpecificRenderState, { gameId: 'cyber-runner' }>,
-    biome: RunnerBiomeDefinition
-  ): void {
-    const { snapshot, runner, obstacles } = renderState;
-    const w = ENGINE_CONSTANTS.ARENA_WIDTH;
+      ctx.lineWidth = 4.5;
+      // Front leg
+      const frontKneeX = hipX + stride * 12 + 4;
+      const frontKneeY = hipY + 13;
+      const frontFootX = frontKneeX + stride * 6 - 2;
+      const frontFootY = action === 'JUMP' ? hipY + 19 : y;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(frontKneeX, frontKneeY);
+      ctx.lineTo(frontFootX, frontFootY);
+      ctx.stroke();
 
-    ctx.save();
-    // Top HUD strip
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.86)';
-    ctx.fillRect(16, 14, w - 32, 56);
-    ctx.strokeStyle = biome.gridColor;
-    ctx.globalAlpha = 0.35;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(16, 14, w - 32, 56);
-    ctx.globalAlpha = 1;
+      // Rear leg
+      const rearKneeX = hipX - stride * 12;
+      const rearKneeY = hipY + 13;
+      const rearFootX = rearKneeX - stride * 8 - 2;
+      const rearFootY = action === 'JUMP' ? hipY + 16 : y;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(rearKneeX, rearKneeY);
+      ctx.lineTo(rearFootX, rearFootY);
+      ctx.stroke();
 
-    ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
+      // Torso jacket
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('DISTANCE', 32, 22);
-    ctx.fillText('SPEED', 155, 22);
-    ctx.fillText('WPM', 280, 22);
-    ctx.fillText('ACCURACY', 370, 22);
-    ctx.fillText('BIOME', 490, 22);
-    ctx.fillText('INTEGRITY', 690, 22);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
 
-    ctx.font = '700 16px "JetBrains Mono", monospace';
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(`${renderState.distanceMeters} m`, 32, 40);
-    ctx.fillStyle = biome.gridColor;
-    ctx.fillText(`${renderState.speedKmh} km/h`, 155, 40);
-    ctx.fillStyle = ARCADE_COLORS.white;
-    ctx.fillText(`${snapshot.netWpm}`, 280, 40);
-    ctx.fillText(`${snapshot.accuracy}%`, 370, 40);
-    ctx.fillStyle = biome.accentColor;
-    ctx.fillText(biome.name.toUpperCase(), 490, 40);
+      // Articulated swinging arm
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY + 2);
+      ctx.lineTo(shoulderX - stride * 10 + 4, shoulderY + 12);
+      ctx.lineTo(shoulderX - stride * 4 + 12, shoulderY + 16);
+      ctx.stroke();
 
-    // Integrity Pips
-    for (let i = 0; i < runner.maxIntegrityPips; i++) {
-      const pipX = 690 + i * 24;
-      const active = i < runner.integrityPips;
-      ctx.fillStyle = active ? ARCADE_COLORS.emerald : '#182234';
-      ctx.fillRect(pipX, 42, 18, 12);
-      ctx.strokeStyle = active ? '#7ddbb0' : '#3b485e';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(pipX, 42, 18, 12);
-    }
-
-    // Action Queue preview at bottom-left
-    const nextObs =
-      obstacles.find((o) => o.x + o.width >= runner.x - 20) ?? obstacles[0];
-    if (nextObs) {
-      const queueText = `ACTION QUEUE: ${nextObs.requiredAction} -> "${nextObs.prompt}"`;
-      ctx.font = '700 12px "JetBrains Mono", monospace';
-      const boxWidth = Math.max(
-        340,
-        Math.min(w - 32, ctx.measureText(queueText).width + 24)
-      );
-      ctx.fillStyle = 'rgba(7, 10, 18, 0.88)';
-      ctx.fillRect(16, ENGINE_CONSTANTS.ARENA_HEIGHT - 54, boxWidth, 38);
-      ctx.strokeStyle = this.colorForObstacle(nextObs.kind);
+      // Helmet/Head + visor
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(shoulderX + 2, shoulderY - 9, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = accent;
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(16, ENGINE_CONSTANTS.ARENA_HEIGHT - 54, boxWidth, 38);
+      ctx.stroke();
 
-      ctx.fillStyle = this.colorForObstacle(nextObs.kind);
-      ctx.fillText(
-        queueText,
-        28,
-        ENGINE_CONSTANTS.ARENA_HEIGHT - 40
-      );
+      ctx.fillStyle = ARCADE_COLORS.cyan;
+      ctx.fillRect(shoulderX + 4, shoulderY - 12, 7, 4);
     }
 
     ctx.restore();
@@ -488,8 +510,18 @@ export class CyberRunnerRenderer implements IGameRenderer {
 
   private actionLabelForObstacle(obs: RunnerObstacleEntity): string {
     if (obs.kind === 'POWER_UP') {
-      return obs.powerUpId ? `POWER-UP: ${obs.powerUpId.replace(/_/g, ' ')}` : 'POWER-UP';
+      return obs.powerUpId ? `+ ${obs.powerUpId.replace(/_/g, ' ')}` : '+ POWER-UP';
     }
-    return obs.requiredAction;
+    switch (obs.requiredAction) {
+      case 'SLIDE':
+        return 'v SLIDE';
+      case 'JUMP':
+        return '^ JUMP';
+      case 'RAIL':
+        return '=> RAIL';
+      case 'DASH':
+      default:
+        return '>> DASH';
+    }
   }
 }

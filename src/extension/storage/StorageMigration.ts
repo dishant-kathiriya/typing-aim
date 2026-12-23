@@ -1,4 +1,5 @@
 import { AchievementEngine } from '../../engine/achievements/AchievementEngine';
+import { GAME_METADATA_CATALOG } from '../../engine/registry/GameMetadata';
 import {
   ALL_CONTENT_CATEGORIES,
   ALL_GAME_IDS,
@@ -12,6 +13,9 @@ import {
   type GameId,
   type GameMode,
   type GameRecords,
+  type HudDensity,
+  type KeystrokeSoundProfile,
+  type LastGameRunPreset,
   type ModeRecords,
   type PlayerProfile,
   type SessionOutcome,
@@ -52,7 +56,7 @@ function isContentCategory(value: unknown): value is ContentCategory {
 
 export function sanitizeSettings(raw: unknown): UserSettings {
   if (!isObj(raw)) {
-    return { ...DEFAULT_USER_SETTINGS };
+    return { ...DEFAULT_USER_SETTINGS, lastRunByGame: {} };
   }
 
   const difficulties: DifficultySetting[] = [
@@ -63,8 +67,15 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     'EXPERT',
     'ADAPTIVE',
   ];
-  const themes: ArcadeTheme[] = ['neon-arcade', 'cyber-violet', 'solar-flare'];
+  const themes: ArcadeTheme[] = [
+    'neon-arcade',
+    'cyber-violet',
+    'solar-flare',
+    'vscode-adaptive',
+  ];
   const packs: WordPack[] = ['standard', 'developer', 'sentences', 'mixed'];
+  const soundProfiles: KeystrokeSoundProfile[] = ['tactile', 'arcade', 'off'];
+  const hudDensities: HudDensity[] = ['compact', 'standard'];
 
   const wordPack = packs.includes(raw.wordPack as WordPack)
     ? (raw.wordPack as WordPack)
@@ -73,6 +84,52 @@ export function sanitizeSettings(raw: unknown): UserSettings {
   const defaultContentCategory = isContentCategory(raw.defaultContentCategory)
     ? raw.defaultContentCategory
     : wordPackToContentCategory(wordPack);
+
+  const resolvedDifficulty = difficulties.includes(raw.difficulty as DifficultySetting)
+    ? (raw.difficulty as DifficultySetting)
+    : DEFAULT_USER_SETTINGS.difficulty;
+
+  const lastRunByGame: Partial<Record<GameId, LastGameRunPreset>> = {};
+  if (isObj(raw.lastRunByGame)) {
+    const rawLastRun = raw.lastRunByGame;
+    for (const gameId of ALL_GAME_IDS) {
+      if (!Object.prototype.hasOwnProperty.call(rawLastRun, gameId)) {
+        continue;
+      }
+      const entry = rawLastRun[gameId];
+      if (!isObj(entry)) {
+        continue;
+      }
+      const meta = GAME_METADATA_CATALOG[gameId];
+      const mode = meta.supportedModes.includes(entry.mode as GameMode)
+        ? (entry.mode as GameMode)
+        : meta.defaultMode;
+      const contentCategory = isContentCategory(entry.contentCategory)
+        ? entry.contentCategory
+        : defaultContentCategory;
+      const difficulty = difficulties.includes(entry.difficulty as DifficultySetting)
+        ? (entry.difficulty as DifficultySetting)
+        : resolvedDifficulty;
+      const preset: LastGameRunPreset = {
+        mode,
+        contentCategory,
+        durationSec: clampNum(entry.durationSec, 90, 15, 600),
+        targetWave: clampNum(entry.targetWave, 5, 1, 20),
+        difficulty,
+      };
+      if (typeof entry.trackId === 'string' && entry.trackId.length > 0 && entry.trackId.length <= 64) {
+        preset.trackId = entry.trackId;
+      }
+      if (
+        typeof entry.environmentId === 'string' &&
+        entry.environmentId.length > 0 &&
+        entry.environmentId.length <= 64
+      ) {
+        preset.environmentId = entry.environmentId;
+      }
+      lastRunByGame[gameId] = preset;
+    }
+  }
 
   return {
     soundEnabled:
@@ -84,9 +141,7 @@ export function sanitizeSettings(raw: unknown): UserSettings {
         ? raw.musicEnabled
         : DEFAULT_USER_SETTINGS.musicEnabled,
     masterVolume: clampNum(raw.masterVolume, DEFAULT_USER_SETTINGS.masterVolume, 0, 1),
-    difficulty: difficulties.includes(raw.difficulty as DifficultySetting)
-      ? (raw.difficulty as DifficultySetting)
-      : DEFAULT_USER_SETTINGS.difficulty,
+    difficulty: resolvedDifficulty,
     visualEffects:
       typeof raw.visualEffects === 'boolean'
         ? raw.visualEffects
@@ -119,6 +174,17 @@ export function sanitizeSettings(raw: unknown): UserSettings {
       typeof raw.showComboPopups === 'boolean'
         ? raw.showComboPopups
         : DEFAULT_USER_SETTINGS.showComboPopups,
+    calmEffectsMode:
+      typeof raw.calmEffectsMode === 'boolean'
+        ? raw.calmEffectsMode
+        : DEFAULT_USER_SETTINGS.calmEffectsMode,
+    keystrokeSound: soundProfiles.includes(raw.keystrokeSound as KeystrokeSoundProfile)
+      ? (raw.keystrokeSound as KeystrokeSoundProfile)
+      : DEFAULT_USER_SETTINGS.keystrokeSound,
+    hudDensity: hudDensities.includes(raw.hudDensity as HudDensity)
+      ? (raw.hudDensity as HudDensity)
+      : DEFAULT_USER_SETTINGS.hudDensity,
+    lastRunByGame,
   };
 }
 
