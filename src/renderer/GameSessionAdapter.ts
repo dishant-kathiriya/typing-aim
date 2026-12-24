@@ -216,14 +216,14 @@ export class GameSessionAdapter {
     this.emitHud(true);
   }
 
-  public setVisible(isVisible: boolean): void {
+  public setVisible(isVisible: boolean, pauseWhenHidden = true): void {
     if (this.destroyed) {
       return;
     }
     this.visible = isVisible;
     const state = this.controller.getState();
     if (!isVisible) {
-      if (state === 'RUNNING') {
+      if (state === 'RUNNING' && pauseWhenHidden) {
         this.pause();
       } else {
         this.stopRenderLoop();

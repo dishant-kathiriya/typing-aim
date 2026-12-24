@@ -358,6 +358,34 @@ describe('GameSessionAdapter', () => {
     expect(adapter.isDestroyed()).toBe(true);
   });
 
+  it('stops background rendering without changing game state when auto-pause is disabled', () => {
+    const ctrl = new MockGameController('typing-arena');
+    const scheduler = createManualScheduler();
+    const adapter = new GameSessionAdapter(
+      ctrl,
+      createMockRenderer(),
+      createMockSurface(),
+      () => {},
+      {},
+      { now: () => 1000 },
+      scheduler
+    );
+
+    adapter.start();
+    expect(ctrl.getState()).toBe('RUNNING');
+    expect(adapter.isLoopRunning()).toBe(true);
+
+    adapter.setVisible(false, false);
+    expect(ctrl.getState()).toBe('RUNNING');
+    expect(adapter.isLoopRunning()).toBe(false);
+
+    adapter.setVisible(true, false);
+    expect(ctrl.getState()).toBe('RUNNING');
+    expect(adapter.isLoopRunning()).toBe(true);
+
+    adapter.destroy();
+  });
+
   it('enforces only one active game loop across adapters and supports switchController', () => {
     const ctrl1 = new MockGameController('typing-arena');
     const ctrl2 = new MockGameController('deep-dive');

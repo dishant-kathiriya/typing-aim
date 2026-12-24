@@ -230,12 +230,9 @@ export function GameCanvasHost({
     resizeObserver.observe(container);
 
     const handleVisibility = () => {
-      if (document.hidden && !autoPauseRef.current) {
-        return;
-      }
       const nextVisible = !document.hidden;
       racer3d?.setVisible(nextVisible);
-      adapter.setVisible(nextVisible);
+      adapter.setVisible(nextVisible, autoPauseRef.current);
     };
     const handleBlur = () => {
       setStageFocused(false);
@@ -329,10 +326,12 @@ export function GameCanvasHost({
 
   useEffect(() => {
     if (!hostVisible && !autoPauseOnBlur) {
+      racer3dRef.current?.setVisible(false);
+      adapterRef.current?.setVisible(false, false);
       return;
     }
     racer3dRef.current?.setVisible(hostVisible);
-    adapterRef.current?.setVisible(hostVisible);
+    adapterRef.current?.setVisible(hostVisible, autoPauseOnBlur);
   }, [hostVisible, autoPauseOnBlur]);
 
   const snap = hud?.snapshot;

@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import * as path from 'node:path';
-import { PassThrough } from 'node:stream';
 import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
 import { CdpClient, waitForCdpEndpoint, type AttachedTargetInfo, type CapturedConsoleEntry, type CapturedExceptionEntry } from './cdpClient';
 
@@ -914,17 +913,6 @@ async function runEdhInstance(
   const extensionDevelopmentPath = path.resolve(__dirname, '../../../');
   const extensionTestsPath = path.resolve(__dirname, './liveSuite/index.js');
 
-  const outStream = new PassThrough();
-  const errStream = new PassThrough();
-  let stdout = '';
-  let stderr = '';
-  outStream.on('data', (chunk: Buffer) => {
-    stdout += chunk.toString('utf8');
-  });
-  errStream.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString('utf8');
-  });
-
   const completion = runTests({
     extensionDevelopmentPath,
     extensionTestsPath,
@@ -941,14 +929,12 @@ async function runEdhInstance(
       '--skip-release-notes',
       '--no-sandbox',
     ],
-    stdout: outStream,
-    stderr: errStream,
   }).then(
-    (code) => ({ exitCode: code, stdout, stderr }),
+    (code) => ({ exitCode: code, stdout: '', stderr: '' }),
     (err) => ({
       exitCode: 1,
-      stdout,
-      stderr: `${stderr}\n${err instanceof Error ? err.stack ?? err.message : String(err)}`,
+      stdout: '',
+      stderr: err instanceof Error ? err.stack ?? err.message : String(err),
     })
   );
 
