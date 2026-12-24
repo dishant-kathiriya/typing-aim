@@ -913,6 +913,19 @@ async function runEdhInstance(
   const extensionDevelopmentPath = path.resolve(__dirname, '../../../');
   const extensionTestsPath = path.resolve(__dirname, './liveSuite/index.js');
 
+  let stdout = '';
+  let stderr = '';
+  const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+  const originalStderrWrite = process.stderr.write.bind(process.stderr);
+  process.stdout.write = ((chunk: string | Uint8Array, ...args: unknown[]) => {
+    stdout += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return originalStdoutWrite(chunk, ...(args as Parameters<typeof process.stdout.write> extends [unknown, ...infer Rest] ? Rest : never));
+  }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array, ...args: unknown[]) => {
+    stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return originalStderrWrite(chunk, ...(args as Parameters<typeof process.stderr.write> extends [unknown, ...infer Rest] ? Rest : never));
+  }) as typeof process.stderr.write;
+
   const completion = runTests({
     extensionDevelopmentPath,
     extensionTestsPath,
@@ -930,13 +943,16 @@ async function runEdhInstance(
       '--no-sandbox',
     ],
   }).then(
-    (code) => ({ exitCode: code, stdout: '', stderr: '' }),
+    (code) => ({ exitCode: code, stdout, stderr }),
     (err) => ({
       exitCode: 1,
-      stdout: '',
-      stderr: err instanceof Error ? err.stack ?? err.message : String(err),
+      stdout,
+      stderr: `${stderr}\n${err instanceof Error ? err.stack ?? err.message : String(err)}`,
     })
-  );
+  ).finally(() => {
+    process.stdout.write = originalStdoutWrite;
+    process.stderr.write = originalStderrWrite;
+  });
 
   // Wait for CDP endpoint AND attach autoAttach before Extension Host runs commands
   const version = await waitForCdpEndpoint(cdpPort, 30000);

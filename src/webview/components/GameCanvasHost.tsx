@@ -24,6 +24,7 @@ import { DeepDiveHud } from './huds/DeepDiveHud';
 import { RacerHud } from './huds/RacerHud';
 import { RunnerHud } from './huds/RunnerHud';
 import { SpaceHud } from './huds/SpaceHud';
+import { syncGameVisibility } from '../utils/gameVisibility';
 
 export interface GameCanvasHostProps {
   gameId: GameId;
@@ -98,6 +99,9 @@ export function GameCanvasHost({
   soundRef.current = soundManager;
   const autoPauseRef = useRef(autoPauseOnBlur);
   autoPauseRef.current = autoPauseOnBlur;
+  const hostVisibleRef = useRef(hostVisible);
+  hostVisibleRef.current = hostVisible;
+  const documentHiddenRef = useRef(false);
   const personalBestScoreRef = useRef(personalBestScore);
   personalBestScoreRef.current = personalBestScore;
   const visualEffectsRef = useRef(visualEffects);
@@ -230,9 +234,16 @@ export function GameCanvasHost({
     resizeObserver.observe(container);
 
     const handleVisibility = () => {
-      const nextVisible = !document.hidden;
-      racer3d?.setVisible(nextVisible);
-      adapter.setVisible(nextVisible, autoPauseRef.current);
+      documentHiddenRef.current = document.hidden;
+      syncGameVisibility({
+        hostVisible: hostVisibleRef.current,
+        documentHidden: documentHiddenRef.current,
+        pauseWhenHidden: autoPauseRef.current,
+        adapter,
+        renderer3d: racer3d,
+        sound: soundRef.current,
+        getState: () => controller.getState(),
+      });
     };
     const handleBlur = () => {
       setStageFocused(false);
@@ -325,13 +336,19 @@ export function GameCanvasHost({
   }, [soundManager, keystrokeSound]);
 
   useEffect(() => {
-    if (!hostVisible && !autoPauseOnBlur) {
-      racer3dRef.current?.setVisible(false);
-      adapterRef.current?.setVisible(false, false);
+    const adapter = adapterRef.current;
+    if (!adapter) {
       return;
     }
-    racer3dRef.current?.setVisible(hostVisible);
-    adapterRef.current?.setVisible(hostVisible, autoPauseOnBlur);
+    syncGameVisibility({
+      hostVisible,
+      documentHidden: documentHiddenRef.current || document.hidden,
+      pauseWhenHidden: autoPauseOnBlur,
+      adapter,
+      renderer3d: racer3dRef.current,
+      sound: soundRef.current,
+      getState: () => adapter.getController().getState(),
+    });
   }, [hostVisible, autoPauseOnBlur]);
 
   const snap = hud?.snapshot;
