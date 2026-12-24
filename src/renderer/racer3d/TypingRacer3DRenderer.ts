@@ -167,7 +167,7 @@ export class TypingRacer3DRenderer {
         powerPreference: 'high-performance',
         alpha: false,
       });
-      const dpr = Math.min(window.devicePixelRatio || 1, this.lowGraphics ? 1 : 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, this.lowGraphics ? 1 : 1.25);
       renderer.setPixelRatio(dpr);
       renderer.setSize(this.width, this.height, false);
       renderer.shadowMap.enabled = !this.lowGraphics;
@@ -1487,7 +1487,7 @@ export class TypingRacer3DRenderer {
   private applyGraphicsQuality(): void {
     const low = this.lowGraphics;
     if (this.renderer) {
-      const dpr = Math.min(window.devicePixelRatio || 1, low ? 1 : 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, low ? 1 : 1.25);
       this.renderer.setPixelRatio(dpr);
       this.renderer.shadowMap.enabled = !low;
       this.renderer.toneMappingExposure = low ? 1.05 : 0.56;

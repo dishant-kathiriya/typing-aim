@@ -26,6 +26,26 @@ import { RunnerHud } from './huds/RunnerHud';
 import { SpaceHud } from './huds/SpaceHud';
 import { syncGameVisibility } from '../utils/gameVisibility';
 
+const DEV_FPS_OVERLAY_KEY = 'typingAim.devFpsOverlay';
+
+interface DevFpsStats {
+  averageMs: number;
+  worstMs: number;
+  fps: number;
+  samples: number;
+}
+
+function readDevFpsOverlayPreference(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return window.sessionStorage.getItem(DEV_FPS_OVERLAY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export interface GameCanvasHostProps {
   gameId: GameId;
   mode: GameMode;
@@ -91,6 +111,13 @@ export function GameCanvasHost({
   const [hud, setHud] = useState<GameHudUiState | null>(null);
   const [stageFocused, setStageFocused] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [devFpsOverlay, setDevFpsOverlay] = useState(readDevFpsOverlayPreference);
+  const [devFpsStats, setDevFpsStats] = useState<DevFpsStats>({
+    averageMs: 0,
+    worstMs: 0,
+    fps: 0,
+    samples: 0,
+  });
   const onSessionEndRef = useRef(onSessionEnd);
   onSessionEndRef.current = onSessionEnd;
   const onToggleMuteRef = useRef(onToggleMute);
@@ -336,6 +363,74 @@ export function GameCanvasHost({
   }, [soundManager, keystrokeSound]);
 
   useEffect(() => {
+    const handleDevOverlayShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey && event.altKey && event.shiftKey) || event.key.toLowerCase() !== 'f') {
+        return;
+      }
+      event.preventDefault();
+      setDevFpsOverlay((enabled) => {
+        const next = !enabled;
+        try {
+          window.sessionStorage.setItem(DEV_FPS_OVERLAY_KEY, next ? '1' : '0');
+        } catch {
+          // The overlay can still be toggled for this session if storage is unavailable.
+        }
+        return next;
+      });
+    };
+
+    window.addEventListener('keydown', handleDevOverlayShortcut);
+    return () => window.removeEventListener('keydown', handleDevOverlayShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!devFpsOverlay) {
+      return;
+    }
+
+    let rafHandle = 0;
+    let lastFrameMs = performance.now();
+    let lastReportMs = lastFrameMs;
+    let frameTimes: number[] = [];
+
+    const measureFrame = (nowMs: number) => {
+      if (document.hidden) {
+        lastFrameMs = nowMs;
+        lastReportMs = nowMs;
+        frameTimes = [];
+      } else {
+        const frameTimeMs = Math.max(0, nowMs - lastFrameMs);
+        frameTimes.push(frameTimeMs);
+        if (frameTimes.length > 120) {
+          frameTimes = frameTimes.slice(-120);
+        }
+        if (frameTimeMs > 100) {
+          console.warn(
+            `[Typing Aim][FPS] ${gameId} freeze: ${frameTimeMs.toFixed(1)} ms frame`
+          );
+        }
+        if (nowMs - lastReportMs >= 500 && frameTimes.length > 0) {
+          const totalMs = frameTimes.reduce((sum, value) => sum + value, 0);
+          const averageMs = totalMs / frameTimes.length;
+          const worstMs = Math.max(...frameTimes);
+          setDevFpsStats({
+            averageMs,
+            worstMs,
+            fps: averageMs > 0 ? 1000 / averageMs : 0,
+            samples: frameTimes.length,
+          });
+          lastReportMs = nowMs;
+        }
+        lastFrameMs = nowMs;
+      }
+      rafHandle = requestAnimationFrame(measureFrame);
+    };
+
+    rafHandle = requestAnimationFrame(measureFrame);
+    return () => cancelAnimationFrame(rafHandle);
+  }, [devFpsOverlay, gameId]);
+
+  useEffect(() => {
     const adapter = adapterRef.current;
     if (!adapter) {
       return;
@@ -390,6 +485,16 @@ export function GameCanvasHost({
       {!autoPauseOnBlur && !stageFocused && !isPaused && (
         <div className="focus-lost-banner" role="status">
           Focus Lost — Click stage to type
+        </div>
+      )}
+
+      {devFpsOverlay && (
+        <div className="dev-fps-overlay" role="status" aria-label="Developer frame timing">
+          <strong>DEV FPS · {gameId}</strong>
+          <span>AVG {devFpsStats.averageMs.toFixed(1)} ms</span>
+          <span>WORST {devFpsStats.worstMs.toFixed(1)} ms</span>
+          <span>FPS {devFpsStats.fps.toFixed(1)}</span>
+          <span>N {devFpsStats.samples}</span>
         </div>
       )}
 
