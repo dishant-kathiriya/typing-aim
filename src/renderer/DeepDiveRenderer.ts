@@ -92,23 +92,48 @@ export class DeepDiveRenderer implements IGameRenderer {
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // Full-viewport ocean backdrop before centered world transform
+    // Full-viewport ocean backdrop (no side bands on widescreen viewports)
     const fullGrad = ctx.createLinearGradient(0, 0, 0, canvasHeightPx);
     fullGrad.addColorStop(0, zone.waterTop);
     fullGrad.addColorStop(1, zone.waterBottom);
     ctx.fillStyle = fullGrad;
     ctx.fillRect(0, 0, canvasWidthPx, canvasHeightPx);
 
+    const worldMinX = -viewport.offsetX / viewport.scale;
+    const worldMaxX = (canvasWidthPx - viewport.offsetX) / viewport.scale;
+    const worldMinY = -viewport.offsetY / viewport.scale;
+    const worldMaxY = (canvasHeightPx - viewport.offsetY) / viewport.scale;
+
+    // 1. Full-width 3-plane parallax ocean depth, caustics & rocky seabed
+    ctx.save();
+    ctx.setTransform(
+      viewport.scale,
+      0,
+      0,
+      viewport.scale,
+      viewport.offsetX,
+      viewport.offsetY
+    );
+    this.renderOceanBackdrop(
+      ctx,
+      renderState.zone,
+      renderState.depthMeters,
+      reducedMotion,
+      worldMinX,
+      worldMaxX,
+      worldMinY,
+      worldMaxY
+    );
+
+    // 2. Soft marine snow & rising ambient bubbles tiled across full viewport width
+    this.renderBubbles(ctx, renderState.zone, worldMinX, worldMaxX);
+    ctx.restore();
+
+    // Clip interactive gameplay entities, submarine & plates to centered logical playfield
     applyWorldTransformAndClip(ctx, viewport);
     if (shake.x !== 0 || shake.y !== 0) {
       ctx.translate(shake.x, shake.y);
     }
-
-    // 1. 3-plane parallax ocean depth, caustics & rocky seabed
-    this.renderOceanBackdrop(ctx, renderState.zone, renderState.depthMeters, reducedMotion);
-
-    // 2. Soft marine snow & rising ambient bubbles
-    this.renderBubbles(ctx, renderState.zone);
 
     // 3. Sonar rings
     this.renderSonarRings(ctx, renderState.sonarRings);
@@ -142,37 +167,44 @@ export class DeepDiveRenderer implements IGameRenderer {
     ctx: CanvasRenderingContext2D,
     zoneId: DeepDiveZoneId,
     depthMeters: number,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    minX: number = 0,
+    maxX: number = ENGINE_CONSTANTS.ARENA_WIDTH,
+    minY: number = 0,
+    maxY: number = ENGINE_CONSTANTS.ARENA_HEIGHT
   ): void {
     const w = ENGINE_CONSTANTS.ARENA_WIDTH;
     const h = ENGINE_CONSTANTS.ARENA_HEIGHT;
+    const spanW = maxX - minX;
+    const spanH = maxY - minY;
     const zone = DEEP_DIVE_ZONES[zoneId];
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    const grad = ctx.createLinearGradient(0, minY, 0, maxY);
     grad.addColorStop(0, zone.waterTop);
     grad.addColorStop(1, zone.waterBottom);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(minX, minY, spanW, spanH);
 
     // Subtle deep-water atmospheric vignette
-    const depthVignette = ctx.createLinearGradient(0, 0, 0, h);
+    const depthVignette = ctx.createLinearGradient(0, minY, 0, maxY);
     depthVignette.addColorStop(0, 'rgba(4, 8, 18, 0.08)');
     depthVignette.addColorStop(1, 'rgba(4, 8, 18, 0.36)');
     ctx.fillStyle = depthVignette;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(minX, minY, spanW, spanH);
 
-    // Gentle sunlit caustics fading into twilight navy
+    // Gentle sunlit caustics fading into twilight navy across full width
     if (zone.lightShaftAlpha > 0) {
       ctx.save();
       ctx.globalAlpha = zone.lightShaftAlpha * 0.65;
       ctx.fillStyle = zone.accentColor;
       const sway = reducedMotion ? 0 : Math.sin(this.animTime * 0.55) * 18;
-      for (let i = 0; i < 4; i++) {
-        const topX = 140 + i * 230 + sway;
+      const startShaftX = Math.floor((minX - 200) / 230) * 230 + 140;
+      for (let baseX = startShaftX; baseX <= maxX + 120; baseX += 230) {
+        const topX = baseX + sway;
         ctx.beginPath();
-        ctx.moveTo(topX, 0);
-        ctx.lineTo(topX + 64, 0);
-        ctx.lineTo(topX + 175, h);
-        ctx.lineTo(topX + 45, h);
+        ctx.moveTo(topX, minY);
+        ctx.lineTo(topX + 64, minY);
+        ctx.lineTo(topX + 175, maxY);
+        ctx.lineTo(topX + 45, maxY);
         ctx.closePath();
         ctx.fill();
       }
@@ -182,89 +214,112 @@ export class DeepDiveRenderer implements IGameRenderer {
     // Bioluminescent motes in abyss
     if (zoneId === 'BIOLUMINESCENT_ABYSS' && !reducedMotion) {
       ctx.save();
-      for (let i = 0; i < 14; i++) {
-        const sx = (i * 193 + this.animTime * 16) % w;
-        const sy = 100 + ((i * 71) % 510);
-        const pulse = 0.2 + 0.3 * Math.sin(this.animTime * 2.2 + i);
-        ctx.globalAlpha = pulse;
-        ctx.fillStyle = i % 2 === 0 ? '#3db8aa' : '#7c86db';
-        ctx.beginPath();
-        ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+      const tileStart = Math.floor(minX / w) * w;
+      for (let tileX = tileStart; tileX <= maxX; tileX += w) {
+        for (let i = 0; i < 14; i++) {
+          const sx = tileX + ((i * 193 + this.animTime * 16) % w);
+          if (sx < minX - 10 || sx > maxX + 10) continue;
+          const sy = 100 + ((i * 71) % 510);
+          const pulse = 0.2 + 0.3 * Math.sin(this.animTime * 2.2 + i);
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = i % 2 === 0 ? '#3db8aa' : '#7c86db';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
 
-    // Plane 1 (far trench ridge)
+    // Plane 1 (far trench ridge) spanning full width
+    const ridgeLeft = Math.floor(minX / 80) * 80 - 80;
+    const ridgeRight = maxX + 80;
+    const floorBottom = Math.max(h, maxY);
+
     ctx.save();
     ctx.fillStyle = 'rgba(7, 15, 32, 0.45)';
     const farScroll = reducedMotion ? 0 : (depthMeters * 0.3) % 240;
     ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let x = -40; x <= w + 80; x += 80) {
+    ctx.moveTo(ridgeLeft, floorBottom);
+    for (let x = ridgeLeft; x <= ridgeRight; x += 80) {
       const ridgeH = 92 + Math.sin((x + farScroll) * 0.018) * 24;
       ctx.lineTo(x, h - ridgeH);
     }
-    ctx.lineTo(w, h);
+    ctx.lineTo(ridgeRight, floorBottom);
     ctx.closePath();
     ctx.fill();
 
-    // Plane 2 (mid-ground hydrothermal rock formations)
+    // Plane 2 (mid-ground hydrothermal rock formations) spanning full width
     ctx.fillStyle = 'rgba(5, 11, 24, 0.65)';
     const midScroll = reducedMotion ? 0 : (depthMeters * 0.55) % 220;
+    const midLeft = Math.floor(minX / 70) * 70 - 70;
     ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let x = -40; x <= w + 80; x += 70) {
+    ctx.moveTo(midLeft, floorBottom);
+    for (let x = midLeft; x <= ridgeRight; x += 70) {
       const ridgeH = 66 + Math.cos((x + midScroll) * 0.024) * 16;
       ctx.lineTo(x, h - ridgeH);
     }
-    ctx.lineTo(w, h);
+    ctx.lineTo(ridgeRight, floorBottom);
     ctx.closePath();
     ctx.fill();
 
-    // Plane 3 (foreground grounded rocky seabed at y = 638+)
+    // Plane 3 (foreground grounded rocky seabed at y = 638+) spanning full width
     ctx.fillStyle = '#060c18';
     const nearScroll = reducedMotion ? 0 : (depthMeters * 0.9) % 200;
+    const nearLeft = Math.floor(minX / 60) * 60 - 60;
     ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let x = -40; x <= w + 80; x += 60) {
+    ctx.moveTo(nearLeft, floorBottom);
+    for (let x = nearLeft; x <= ridgeRight; x += 60) {
       const topY = 642 + Math.sin((x + nearScroll) * 0.032) * 10;
       ctx.lineTo(x, topY);
     }
-    ctx.lineTo(w, h);
+    ctx.lineTo(ridgeRight, floorBottom);
     ctx.closePath();
     ctx.fill();
 
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    for (let x = -40; x <= w + 80; x += 60) {
+    for (let x = nearLeft; x <= ridgeRight; x += 60) {
       const topY = 642 + Math.sin((x + nearScroll) * 0.032) * 10;
-      if (x === -40) ctx.moveTo(x, topY);
+      if (x === nearLeft) ctx.moveTo(x, topY);
       else ctx.lineTo(x, topY);
     }
     ctx.stroke();
     ctx.restore();
   }
 
-  private renderBubbles(ctx: CanvasRenderingContext2D, zoneId: DeepDiveZoneId): void {
+  private renderBubbles(
+    ctx: CanvasRenderingContext2D,
+    zoneId: DeepDiveZoneId,
+    minX: number = 0,
+    maxX: number = ENGINE_CONSTANTS.ARENA_WIDTH
+  ): void {
+    const w = ENGINE_CONSTANTS.ARENA_WIDTH;
+    const tileStart = Math.floor(minX / w) * w;
     ctx.save();
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i]!;
-      if (b.isMarineSnow) {
-        ctx.fillStyle = 'rgba(203, 213, 225, 0.24)';
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.strokeStyle =
-          zoneId === 'BIOLUMINESCENT_ABYSS'
-            ? 'rgba(61, 184, 170, 0.30)'
-            : 'rgba(165, 210, 235, 0.28)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-        ctx.stroke();
+    for (let tileX = tileStart; tileX <= maxX; tileX += w) {
+      for (let i = 0; i < this.bubbles.length; i++) {
+        const b = this.bubbles[i]!;
+        const drawX = tileX + b.x;
+        if (drawX < minX - 16 || drawX > maxX + 16) {
+          continue;
+        }
+        if (b.isMarineSnow) {
+          ctx.fillStyle = 'rgba(203, 213, 225, 0.24)';
+          ctx.beginPath();
+          ctx.arc(drawX, b.y, b.radius, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle =
+            zoneId === 'BIOLUMINESCENT_ABYSS'
+              ? 'rgba(61, 184, 170, 0.30)'
+              : 'rgba(165, 210, 235, 0.28)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(drawX, b.y, b.radius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
     }
     ctx.restore();

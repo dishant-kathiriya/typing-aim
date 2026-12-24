@@ -125,8 +125,8 @@ export class TypingRacerController implements IGameController {
 
     this.stateManager = new GameStateManager(VehiclePhysics.MAX_HULL, 1);
     this.sessionManager = new SessionManager(
-      config.mode,
-      config.mode === 'TIME_ATTACK' ? config.durationSec : 0,
+      this.racerMode === 'TIME_TRIAL' ? 'TIME_ATTACK' : 'ENDLESS',
+      this.racerMode === 'TIME_TRIAL' ? config.durationSec : 0,
       config.targetWave
     );
     this.difficultyManager = new DifficultyManager(config.difficulty, config.mode);
@@ -242,10 +242,13 @@ export class TypingRacerController implements IGameController {
       accuracy: typingSnapshot.accuracy,
     });
 
-    // Sync hull to stateManager shield
+    // Sync non-fatal hull changes to stateManager shield; endRace() owns the fatal GAME_OVER transition
     const hull = this.physics.getHull();
-    if (hull < this.stateManager.getShield()) {
+    if (hull > 0 && hull < this.stateManager.getShield()) {
       this.stateManager.applyShieldDamage(this.stateManager.getShield() - hull);
+    } else if (hull <= 0) {
+      this.endRace('SHIELD_DEPLETED');
+      return;
     } else if (hull > this.stateManager.getShield()) {
       this.stateManager.restoreShield(hull - this.stateManager.getShield());
     }
@@ -301,7 +304,9 @@ export class TypingRacerController implements IGameController {
         0.32,
         false
       );
-      this.stateManager.applyShieldDamage(outcome.damageApplied);
+      if (this.physics.getHull() > 0) {
+        this.stateManager.applyShieldDamage(outcome.damageApplied);
+      }
       this.sessionManager.recordMiss();
       this.emit({
         type: 'RACER_COLLISION',
@@ -928,13 +933,16 @@ export class TypingRacerController implements IGameController {
 
   private buildTypingTargets(): TargetEntity[] {
     const nowMs = this.clock.now();
+    const playerDist = this.physics.getDistanceMeters();
+    const lockedId = this.typingEngine.getLockedTargetId();
+
     const targets: TargetEntity[] = [
       {
         id: DRIVE_TARGET_ID,
         word: this.drivePrompt,
         typedIndex: this.driveTypedIndex,
         x: 500,
-        y: 520,
+        y: 250,
         speed: 0,
         kind: 'STANDARD',
         spawnedAtMs: this.driveSpawnedAtMs,
@@ -943,19 +951,31 @@ export class TypingRacerController implements IGameController {
       },
     ];
 
-    const playerDist = this.physics.getDistanceMeters();
+    // Match TypingRacerOverlayRenderer's [0, 185]m visible plate window so invisible
+    // behind-car or far-horizon events cannot evict visible plates from targeting.
+    // Keep the currently locked obstacle slightly past the car (-2m) to avoid mid-word drops.
     const upcoming = this.trackEvents
-      .filter((e) => !e.cleared && !e.collided && e.distanceMeters >= playerDist - 2)
+      .filter((e) => {
+        if (e.cleared || e.collided) {
+          return false;
+        }
+        const ahead = e.distanceMeters - playerDist;
+        if (e.id === lockedId) {
+          return ahead >= -2 && ahead <= 220;
+        }
+        return ahead >= 0 && ahead <= 185;
+      })
       .sort((a, b) => a.distanceMeters - b.distanceMeters)
       .slice(0, 2);
 
     for (const ev of upcoming) {
+      const ahead = Math.max(0, ev.distanceMeters - playerDist);
       targets.push({
         id: ev.id,
         word: ev.prompt,
         typedIndex: ev.typedIndex,
         x: 500,
-        y: 300,
+        y: 480 - Math.min(180, ahead),
         speed: 0,
         kind: ev.kind === 'NITRO_GATE' ? 'BONUS' : 'FAST',
         spawnedAtMs: nowMs,

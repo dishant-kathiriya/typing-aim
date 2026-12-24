@@ -171,7 +171,7 @@ export class TypingRacer3DRenderer {
       renderer.setPixelRatio(dpr);
       renderer.setSize(this.width, this.height, false);
       renderer.shadowMap.enabled = !this.lowGraphics;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.56;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -186,7 +186,7 @@ export class TypingRacer3DRenderer {
       scene.fog = new THREE.FogExp2(0x050b18, 0.0068);
       this.scene = scene;
 
-      const camera = new THREE.PerspectiveCamera(56, this.width / this.height, 0.1, 380);
+      const camera = new THREE.PerspectiveCamera(56, this.width / this.height, 0.5, 380);
       camera.position.set(0, 2.38, 6.25);
       camera.lookAt(0, 0.85, -16);
       this.camera = camera;
@@ -543,6 +543,7 @@ export class TypingRacer3DRenderer {
     dirLight.shadow.camera.top = 18;
     dirLight.shadow.camera.bottom = -12;
     dirLight.shadow.bias = -0.0005;
+    dirLight.shadow.normalBias = 0.02;
     scene.add(dirLight);
     this.dirLight = dirLight;
 
@@ -632,9 +633,10 @@ export class TypingRacer3DRenderer {
     roadMesh.rotation.x = -Math.PI / 2;
     roadMesh.position.set(0, 0, -ROAD_LENGTH / 2 + 24);
     roadMesh.receiveShadow = true;
+    roadMesh.renderOrder = 1;
     scene.add(roadMesh);
 
-    // Shoulder / dark ground apron outside the road
+    // Shoulder / dark ground apron well below the road plane to prevent z-fighting
     const apronGeo = new THREE.PlaneGeometry(160, ROAD_LENGTH);
     const apronMat = new THREE.MeshStandardMaterial({
       color: 0x050912,
@@ -643,8 +645,9 @@ export class TypingRacer3DRenderer {
     });
     const apronMesh = new THREE.Mesh(apronGeo, apronMat);
     apronMesh.rotation.x = -Math.PI / 2;
-    apronMesh.position.set(0, -0.02, -ROAD_LENGTH / 2 + 24);
+    apronMesh.position.set(0, -0.06, -ROAD_LENGTH / 2 + 24);
     apronMesh.receiveShadow = true;
+    apronMesh.renderOrder = 0;
     scene.add(apronMesh);
 
     // Continuous outer edge lines (restrained cyan-slate)
@@ -654,11 +657,15 @@ export class TypingRacer3DRenderer {
       emissive: 0x0284c7,
       emissiveIntensity: 0.9,
       roughness: 0.25,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     for (const side of [-1, 1]) {
       const edge = new THREE.Mesh(edgeGeo, edgeMat);
       edge.rotation.x = -Math.PI / 2;
-      edge.position.set(side * (ROAD_WIDTH / 2 - 0.35), 0.01, -ROAD_LENGTH / 2 + 24);
+      edge.position.set(side * (ROAD_WIDTH / 2 - 0.35), 0.02, -ROAD_LENGTH / 2 + 24);
+      edge.renderOrder = 2;
       scene.add(edge);
     }
 
@@ -669,12 +676,16 @@ export class TypingRacer3DRenderer {
       emissive: 0x334155,
       emissiveIntensity: 0.25,
       roughness: 0.3,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     for (let i = 0; i < STRIPE_COUNT; i++) {
       for (const laneX of [-2.15, 2.15]) {
         const dash = new THREE.Mesh(dashGeo, dashMat);
         dash.rotation.x = -Math.PI / 2;
-        dash.position.set(laneX, 0.012, 20 - i * STRIPE_SPACING);
+        dash.position.set(laneX, 0.026, 20 - i * STRIPE_SPACING);
+        dash.renderOrder = 3;
         scene.add(dash);
         this.laneDashMeshes.push(dash);
       }
@@ -799,9 +810,12 @@ export class TypingRacer3DRenderer {
       map: this.lampPoolTexture,
       color: 0xffe4b5,
       transparent: true,
-      opacity: 0.48,
+      opacity: this.lampPoolTexture ? 0.48 : 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
 
     const poleGeo = new THREE.CylinderGeometry(0.06, 0.085, 6.2, 6);
@@ -834,7 +848,8 @@ export class TypingRacer3DRenderer {
         // Soft warm/cool light-pool reflection on the wet asphalt directly under the lamp head
         const poolPlane = new THREE.Mesh(poolGeo, poolMat);
         poolPlane.rotation.x = -Math.PI / 2;
-        poolPlane.position.set(side * (ROAD_WIDTH / 2 - 1.55), 0.013, zPos);
+        poolPlane.position.set(side * (ROAD_WIDTH / 2 - 1.55), 0.032, zPos);
+        poolPlane.renderOrder = 4;
         scene.add(poolPlane);
 
         this.lampPoolItems.push({
@@ -852,12 +867,17 @@ export class TypingRacer3DRenderer {
       map: this.contactShadowTexture,
       color: 0x000000,
       transparent: true,
-      opacity: 0.92,
+      opacity: this.contactShadowTexture ? 0.92 : 0,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.85, 5.4), mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(0, 0.016, 0);
+    mesh.position.set(0, 0.044, 0);
+    mesh.renderOrder = 6;
+    mesh.visible = Boolean(this.contactShadowTexture);
     return mesh;
   }
 
@@ -868,13 +888,18 @@ export class TypingRacer3DRenderer {
         map: this.tailReflectionTexture,
         color: 0xff1838,
         transparent: true,
-        opacity: 0.78,
+        opacity: this.tailReflectionTexture ? 0.78 : 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       });
     this.tailRoadGlowMat = mat;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 3.2), mat);
     mesh.rotation.x = -Math.PI / 2;
+    mesh.renderOrder = 5;
+    mesh.visible = Boolean(this.tailReflectionTexture);
     return mesh;
   }
 
@@ -930,6 +955,8 @@ export class TypingRacer3DRenderer {
         spot.shadow.mapSize.set(512, 512);
         spot.shadow.camera.near = 0.5;
         spot.shadow.camera.far = 55;
+        spot.shadow.bias = -0.0005;
+        spot.shadow.normalBias = 0.02;
       }
       carGroup.add(spot);
       carGroup.add(spot.target);
@@ -954,7 +981,7 @@ export class TypingRacer3DRenderer {
       this.tailLenses.push(tail);
 
       const glow = this.createTailReflectionMesh();
-      glow.position.set(side * 0.68, 0.014, 3.35);
+      glow.position.set(side * 0.68, 0.038, 3.35);
       carGroup.add(glow);
       this.tailRoadGlows.push(glow);
     }
@@ -1081,7 +1108,7 @@ export class TypingRacer3DRenderer {
         tailBars.push(bar);
 
         const glow = this.createTailReflectionMesh();
-        glow.position.set(side * 0.68, 0.014, 3.25);
+        glow.position.set(side * 0.68, 0.038, 3.25);
         group.add(glow);
         tailGlows.push(glow);
       }
@@ -1437,7 +1464,7 @@ export class TypingRacer3DRenderer {
           }
           const glow = this.tailRoadGlows[i];
           if (glow) {
-            glow.position.set(side * tailX, 0.014, this.carPrototypeRearZ + 1.45);
+            glow.position.set(side * tailX, 0.038, this.carPrototypeRearZ + 1.45);
           }
         }
         if (this.tailPointLeft) {
@@ -1471,7 +1498,7 @@ export class TypingRacer3DRenderer {
             const bar = rig.tailBars[i];
             if (bar) bar.position.set(side * tailX, tailY, tailZ);
             const glow = rig.tailGlows[i];
-            if (glow) glow.position.set(side * tailX, 0.014, this.carPrototypeRearZ + 1.4);
+            if (glow) glow.position.set(side * tailX, 0.038, this.carPrototypeRearZ + 1.4);
           }
           rig.tailPointLeft.position.set(-tailX - 0.05, 0.18, this.carPrototypeRearZ + 0.9);
           rig.tailPointRight.position.set(tailX + 0.05, 0.18, this.carPrototypeRearZ + 0.9);

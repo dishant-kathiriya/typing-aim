@@ -518,4 +518,64 @@ describe('DeepDiveController & Deep Dive Systems', () => {
 
     ctrl.destroy();
   });
+
+  it('draws ocean backdrop and seabed across the full width of widescreen canvases', () => {
+    const ctrl = new DeepDiveController();
+    ctrl.initialize(createConfig());
+    ctrl.start(false);
+
+    const fillRectCalls: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const lineXCoords: number[] = [];
+    const grad = { addColorStop: () => {} };
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      shadowColor: '',
+      shadowBlur: 0,
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      save: () => {},
+      restore: () => {},
+      setTransform: () => {},
+      translate: () => {},
+      rotate: () => {},
+      scale: () => {},
+      rect: () => {},
+      clip: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: (x: number) => {
+        lineXCoords.push(x);
+      },
+      lineTo: (x: number) => {
+        lineXCoords.push(x);
+      },
+      roundRect: () => {},
+      ellipse: () => {},
+      arc: () => {},
+      fill: () => {},
+      stroke: () => {},
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        fillRectCalls.push({ x, y, w, h });
+      },
+      fillText: () => {},
+      measureText: (text: string) => ({ width: text.length * 9 }),
+      createLinearGradient: () => grad,
+      createRadialGradient: () => grad,
+    } as unknown as CanvasRenderingContext2D;
+
+    const renderer = new DeepDiveRenderer();
+    const effects = new EffectsManager();
+    renderer.render(ctx, 1600, 700, ctrl.getRenderState(), effects, false);
+
+    // 1600x700 viewport spans x in [-300, 1300] in 1000x700 logical world space
+    expect(fillRectCalls.some((r) => r.x <= -290 && r.x + r.w >= 1290)).toBe(true);
+    expect(Math.min(...lineXCoords)).toBeLessThanOrEqual(-300);
+    expect(Math.max(...lineXCoords)).toBeGreaterThanOrEqual(1300);
+
+    ctrl.destroy();
+  });
 });

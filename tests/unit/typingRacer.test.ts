@@ -9,6 +9,7 @@ import { RivalAI } from '../../src/engine/games/typing-racer/RivalAI';
 import { TypingRacerController } from '../../src/engine/games/typing-racer/TypingRacerController';
 import { VehiclePhysics } from '../../src/engine/games/typing-racer/VehiclePhysics';
 import { createDefaultGameRegistry } from '../../src/engine/registry/createDefaultGameRegistry';
+import { isSessionResult } from '../../src/shared/protocol';
 import type { ArenaSurface } from '../../src/renderer/ArenaAdapter';
 import { EffectsManager } from '../../src/renderer/EffectsManager';
 import { GameSessionAdapter } from '../../src/renderer/GameSessionAdapter';
@@ -627,6 +628,215 @@ describe('TypingRacerController', () => {
     renderer.render(ctx, 1000, 700, controller.getRenderState(), effects, false);
     expect(calls.some((c) => c.startsWith('text:TIME '))).toBe(false);
     expect(calls.some((c) => c.startsWith('text:POS '))).toBe(false);
+    controller.destroy();
+  });
+
+  it('emits STATE_CHANGED and SESSION_ENDED when crashing near 100% progress via hazard or hull sync', () => {
+    let nowMs = 1000;
+    const events: GameControllerEvent[] = [];
+    const controller = new TypingRacerController(new ContentEngine());
+    controller.onEvent((e) => events.push(e));
+
+    controller.initialize(
+      makeConfig({
+        mode: 'QUICK_PLAY',
+        clock: { now: () => nowMs },
+        rng: { next: () => 0.5 },
+      })
+    );
+    controller.start(false);
+
+    const physics = controller.getVehiclePhysics();
+    while (physics.getDistanceMeters() < 2388 && controller.getState() === 'RUNNING') {
+      nowMs += 40;
+      const snap = controller.getSnapshot();
+      if (snap.currentPrompt) {
+        const ch = snap.currentPrompt[snap.currentPromptTypedIndex ?? 0];
+        if (ch) controller.handleKey(ch);
+      }
+      controller.tick(0.05);
+      if (physics.getHull() < 50) physics.repairHull(50);
+    }
+
+    expect(controller.getSnapshot().raceProgressPct).toBe(100);
+    expect(controller.getState()).toBe('RUNNING');
+
+    // Fatal hull loss before tick sync (e.g. wall scrape or collision dropping hull to 0)
+    physics.applyCollision(physics.getHull(), 0.32, false);
+    controller.tick(0.016);
+
+    expect(controller.getState()).toBe('GAME_OVER');
+    expect(events.some((e) => e.type === 'STATE_CHANGED' && e.state === 'GAME_OVER')).toBe(true);
+    const ended = events.find((e) => e.type === 'SESSION_ENDED');
+    expect(ended).toBeDefined();
+    expect(controller.getResult()?.outcome).toBe('SHIELD_DEPLETED');
+    if (ended && ended.type === 'SESSION_ENDED') {
+      expect(isSessionResult(ended.result)).toBe(true);
+    }
+
+    // Fatal hazard collision path (hull > 0 before collision, drops to 0 during checkCollisions)
+    events.length = 0;
+    controller.start(false);
+    const physics2 = controller.getVehiclePhysics();
+    physics2.applyCollision(90, 0.1, false); // leaves 10 hull
+    controller.tick(0.016);
+    expect(controller.getState()).toBe('RUNNING');
+
+    // Place a barrier directly at the player's current distance & lane
+    const dist = physics2.getDistanceMeters();
+    (controller as unknown as {
+      trackEvents: Array<{
+        id: number;
+        kind: string;
+        prompt: string;
+        typedIndex: number;
+        lane: number;
+        distanceMeters: number;
+        hazardType: string;
+        cleared: boolean;
+        collided: boolean;
+      }>;
+    }).trackEvents.push({
+      id: 9999,
+      kind: 'HAZARD',
+      prompt: 'crash',
+      typedIndex: 0,
+      lane: 1,
+      distanceMeters: dist,
+      hazardType: 'BARRIER',
+      cleared: false,
+      collided: false,
+    });
+
+    controller.tick(0.016);
+    expect(controller.getState()).toBe('GAME_OVER');
+    expect(events.some((e) => e.type === 'STATE_CHANGED' && e.state === 'GAME_OVER')).toBe(true);
+    expect(events.some((e) => e.type === 'SESSION_ENDED')).toBe(true);
+    expect(controller.getResult()?.outcome).toBe('SHIELD_DEPLETED');
+    controller.destroy();
+  });
+
+  it('tracks elapsedSec past 10s in Quick Race and produces protocol-valid SESSION_ENDED results', () => {
+    let nowMs = 1000;
+    const events: GameControllerEvent[] = [];
+    const controller = new TypingRacerController(new ContentEngine());
+    controller.onEvent((e) => events.push(e));
+
+    controller.initialize(
+      makeConfig({
+        mode: 'QUICK_PLAY',
+        clock: { now: () => nowMs },
+        rng: { next: () => 0.5 },
+      })
+    );
+    controller.start(false);
+
+    let steps = 0;
+    while (controller.getState() === 'RUNNING' && steps < 3000) {
+      steps++;
+      nowMs += 40;
+      const snap = controller.getSnapshot();
+      if (snap.currentPrompt) {
+        const ch = snap.currentPrompt[snap.currentPromptTypedIndex ?? 0];
+        if (ch) controller.handleKey(ch);
+      }
+      controller.tick(0.05);
+    }
+
+    expect(controller.getState()).toBe('COMPLETED');
+    const ended = events.find((e) => e.type === 'SESSION_ENDED');
+    expect(ended).toBeDefined();
+    const result = controller.getResult();
+    expect(result?.outcome).toBe('RACE_FINISHED');
+    expect(result!.durationSec).toBeGreaterThan(10);
+    expect(isSessionResult(result)).toBe(true);
+    controller.destroy();
+  });
+
+  it('keeps visible obstacle plates targetable ahead of behind-car events and prioritizes them on first-char ties', () => {
+    let nowMs = 1000;
+    const controller = new TypingRacerController(new ContentEngine());
+    controller.initialize(
+      makeConfig({
+        clock: { now: () => nowMs },
+        rng: { next: () => 0.5 },
+      })
+    );
+    controller.start(false);
+
+    const internal = controller as unknown as {
+      drivePrompt: string;
+      trackEvents: Array<{
+        id: number;
+        kind: string;
+        prompt: string;
+        typedIndex: number;
+        lane: number;
+        distanceMeters: number;
+        hazardType?: string;
+        cleared: boolean;
+        collided: boolean;
+      }>;
+    };
+    const dist = controller.getVehiclePhysics().getDistanceMeters();
+    internal.drivePrompt = 'alpha';
+    internal.trackEvents = [
+      // Behind car (-1m): must NOT displace visible plates when unlocked
+      {
+        id: 2001,
+        kind: 'HAZARD',
+        prompt: 'behind',
+        typedIndex: 0,
+        lane: 0,
+        distanceMeters: dist - 1,
+        hazardType: 'BARRIER',
+        cleared: false,
+        collided: false,
+      },
+      // Closer visible plate sharing first char 'a' with drivePrompt
+      {
+        id: 2002,
+        kind: 'HAZARD',
+        prompt: 'avoid',
+        typedIndex: 0,
+        lane: 1,
+        distanceMeters: dist + 40,
+        hazardType: 'BARRIER',
+        cleared: false,
+        collided: false,
+      },
+      // Second visible plate
+      {
+        id: 2003,
+        kind: 'POWER_UP',
+        prompt: 'boost',
+        typedIndex: 0,
+        lane: 2,
+        distanceMeters: dist + 90,
+        cleared: false,
+        collided: false,
+      },
+    ];
+
+    const targetIds = controller.getTargets().map((t) => t.id);
+    expect(targetIds).not.toContain(2001);
+    expect(targetIds).toContain(2002);
+    expect(targetIds).toContain(2003);
+
+    // Typing 'a' must lock the visible obstacle 'avoid' rather than drivePrompt 'alpha'
+    controller.handleKey('a');
+    expect(controller.getSnapshot().lockedTargetId).toBe(2002);
+    expect(controller.getSnapshot().currentPrompt).toBe('avoid');
+    expect(controller.getSnapshot().netWpm).toBeGreaterThan(0);
+
+    // Completing 'avoid' must keep positive WPM and zero mistakes
+    for (const ch of 'void') {
+      nowMs += 80;
+      controller.handleKey(ch);
+      controller.tick(0.05);
+    }
+    expect(controller.getSnapshot().mistakes).toBe(0);
+    expect(controller.getSnapshot().netWpm).toBeGreaterThan(0);
     controller.destroy();
   });
 });
