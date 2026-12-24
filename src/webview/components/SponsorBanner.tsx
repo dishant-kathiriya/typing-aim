@@ -67,7 +67,7 @@ export function SponsorBanner({
         <span className="sponsor-subtitle">{entry.subtitle}</span>
       </div>
       <div className="sponsor-banner-actions">
-        <button type="button" className="btn-secondary btn-sm" onClick={handleOpen}>
+        <button type="button" className="home-btn" onClick={handleOpen}>
           {entry.ctaLabel}
         </button>
         <button

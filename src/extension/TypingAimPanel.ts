@@ -150,6 +150,9 @@ export class TypingAimPanel {
     const racerAssetsUri = webview
       .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'assets', 'racer'))
       .toString();
+    const thumbnailsUri = webview
+      .asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'assets', 'thumbnails'))
+      .toString();
 
     const nonce = crypto.randomBytes(16).toString('hex');
 
@@ -166,7 +169,7 @@ export class TypingAimPanel {
   <title>Typing Aim</title>
 </head>
 <body>
-  <div id="root" data-racer-assets-uri="${racerAssetsUri}"></div>
+  <div id="root" data-racer-assets-uri="${racerAssetsUri}" data-thumbnails-uri="${thumbnailsUri}"></div>
   <script nonce="${nonce}" src="${scriptUri.toString()}"></script>
 </body>
 </html>`;

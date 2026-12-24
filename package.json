@@ -2,7 +2,7 @@
   "name": "typing-aim",
   "displayName": "Typing Aim",
   "description": "An offline-first 5-game typing cockpit inside VS Code. Master speed, accuracy, professional English, and coding syntax with zero editor interference.",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "publisher": "dishant-kathiriya",
   "license": "MIT",
   "icon": "assets/icon.png",

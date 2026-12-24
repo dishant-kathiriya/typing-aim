@@ -117,13 +117,20 @@ describe('Webview v2.0 React components render cleanly across all 7 screens and 
       />
     );
 
-    expect(homeHtml).toContain('TYPING AIM 3.0');
-    expect(homeHtml).toContain('LV. 4');
-    expect(homeHtml).toContain('5d Streak');
-    expect(homeHtml).toContain('Launch');
+    expect(homeHtml).toContain('Typing Aim');
+    expect(homeHtml).toContain('Your stats');
+    expect(homeHtml).toContain('Games');
+    expect(homeHtml).toContain('Play');
+    expect(homeHtml).toContain('Configure');
+    expect(homeHtml).toContain('Settings');
+    expect(homeHtml).toContain('5d');
     expect(homeHtml).toContain('sponsor-banner');
+    expect(homeHtml).not.toContain('SECTOR PILOT');
+    expect(homeHtml).not.toContain('ARCADE FLEET');
+    expect(homeHtml).not.toContain('LAUNCH DECK');
     for (const gid of ALL_GAME_IDS) {
       expect(homeHtml).toContain(GAME_METADATA_CATALOG[gid].title);
+      expect(homeHtml).toContain(`${gid}.webp`);
     }
 
     const selectHtml = renderToStaticMarkup(

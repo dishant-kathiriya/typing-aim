@@ -101,11 +101,11 @@
   --bg-overlay: rgba(8, 11, 18, 0.82);
   --border-subtle: var(--vscode-panel-border, var(--vscode-widget-border, rgba(148, 163, 184, 0.22)));
   --border-strong: var(--vscode-contrastBorder, var(--vscode-focusBorder, rgba(148, 163, 184, 0.42)));
-  --accent-cyan: var(--vscode-button-background, #0ea5e9);
-  --accent-primary-deep: var(--vscode-button-hoverBackground, #0284c7);
-  --accent-primary-tint: rgba(14, 165, 233, 0.14);
-  --accent-primary-border: var(--vscode-focusBorder, rgba(14, 165, 233, 0.42));
-  --accent-glow: rgba(14, 165, 233, 0.14);
+  --accent-cyan: var(--vscode-textLink-foreground, #3794ff);
+  --accent-primary-deep: var(--vscode-button-background, #0078d4);
+  --accent-primary-tint: rgba(55, 148, 255, 0.14);
+  --accent-primary-border: var(--vscode-focusBorder, rgba(55, 148, 255, 0.42));
+  --accent-glow: rgba(55, 148, 255, 0.14);
   --text-primary: var(--vscode-editor-foreground, var(--vscode-foreground, #f1f5f9));
   --text-muted: var(--vscode-descriptionForeground, var(--vscode-disabledForeground, #94a3b8));
   --text-on-accent: var(--vscode-button-foreground, #ffffff);
@@ -198,6 +198,18 @@ body:not(.vscode-light):not(.vscode-high-contrast-light) .theme-vscode-adaptive 
 body.vscode-light .theme-vscode-adaptive select,
 body.vscode-high-contrast-light .theme-vscode-adaptive select {
   color-scheme: light;
+}
+
+.theme-vscode-adaptive .btn-primary {
+  background: var(--vscode-button-background, #0078d4);
+  color: var(--vscode-button-foreground, #ffffff);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.theme-vscode-adaptive .btn-primary:hover {
+  background: var(--vscode-button-hoverBackground, #026ec1);
+  filter: none;
 }
 
 .stat-tabular,
@@ -2259,4 +2271,286 @@ body.vscode-high-contrast-light .theme-vscode-adaptive select {
   .sponsor-subtitle {
     display: none;
   }
+}
+
+/* =========================================================
+   Native VS Code Home Screen Redesign (Light + Dark)
+   Uses ONLY VS Code theme colors/fonts, 1 accent color,
+   3 font sizes (12px / 14px / 18px), 1 button style,
+   zero neon glows, zero gradients, zero boxes inside boxes.
+   ========================================================= */
+.home-native {
+  --home-bg: var(--vscode-editor-background, #1e1e1e);
+  --home-surface: var(--vscode-sideBar-background, #252526);
+  --home-fg: var(--vscode-editor-foreground, #cccccc);
+  --home-muted: var(--vscode-descriptionForeground, #9d9d9d);
+  --home-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.28));
+  --home-accent: var(--vscode-button-background, #0078d4);
+  --home-accent-hover: var(--vscode-button-hoverBackground, #026ec1);
+  --home-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --home-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  --home-font: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 28px;
+  gap: 24px;
+  background: var(--home-bg);
+  color: var(--home-fg);
+  font-family: var(--home-font);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+body.vscode-light .home-native,
+body.vscode-high-contrast-light .home-native {
+  --home-bg: var(--vscode-editor-background, #ffffff);
+  --home-surface: var(--vscode-sideBar-background, #f3f3f3);
+  --home-fg: var(--vscode-editor-foreground, #1f1f1f);
+  --home-muted: var(--vscode-descriptionForeground, #616161);
+  --home-border: var(--vscode-panel-border, rgba(0, 0, 0, 0.14));
+  --home-accent: var(--vscode-button-background, #0078d4);
+  --home-accent-hover: var(--vscode-button-hoverBackground, #005fa3);
+  --home-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --home-hover: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.06));
+}
+
+.home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--home-border);
+  flex-shrink: 0;
+}
+
+.home-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--home-fg);
+  letter-spacing: 0;
+  margin: 0;
+}
+
+.home-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.home-link {
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  padding: 6px 10px;
+  font-family: var(--home-font);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--home-fg);
+  box-shadow: none;
+}
+
+.home-link:hover {
+  background: var(--home-hover);
+  filter: none;
+}
+
+.home-link:active {
+  transform: none;
+}
+
+/* Single flat VS Code button style */
+.home-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--home-accent);
+  color: var(--home-accent-fg);
+  border: none;
+  border-radius: 3px;
+  padding: 6px 16px;
+  font-family: var(--home-font);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.home-btn:hover {
+  background: var(--home-accent-hover);
+  filter: none;
+}
+
+.home-btn:active {
+  transform: none;
+}
+
+.home-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--home-fg);
+  margin: 0 0 12px;
+  letter-spacing: 0;
+}
+
+/* Single simple horizontal stats row (zero boxes) */
+.home-stats {
+  flex-shrink: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--home-border);
+}
+
+.home-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 16px 36px;
+}
+
+.home-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.home-stat-label {
+  font-size: 12px;
+  color: var(--home-muted);
+}
+
+.home-stat-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--home-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 5 large game cards with crisp 16:9 screenshots */
+.home-games {
+  flex: 1 0 auto;
+}
+
+.home-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+}
+
+.home-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--home-surface);
+  border: 1px solid var(--home-border);
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.home-card-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  object-fit: cover;
+  background: #0d1117;
+  border-bottom: 1px solid var(--home-border);
+}
+
+.home-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 12px 16px 16px;
+  gap: 8px;
+}
+
+.home-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--home-fg);
+  margin: 0;
+}
+
+.home-card-desc {
+  font-size: 12px;
+  color: var(--home-muted);
+  margin: 0;
+  flex: 1;
+}
+
+.home-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.home-card-best {
+  font-size: 12px;
+  color: var(--home-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Bottom sponsor banner in normal document flow — never overlaps cards */
+.home-banner-slot {
+  flex-shrink: 0;
+  margin-top: auto;
+}
+
+.home-native .sponsor-banner {
+  position: static;
+  border-radius: 4px;
+  border: 1px solid var(--home-border);
+  background: var(--home-surface);
+  box-shadow: none;
+  padding: 8px 16px;
+  max-height: none;
+}
+
+.home-native .sponsor-badge {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--home-font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--home-accent);
+}
+
+.home-native .sponsor-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--home-fg);
+}
+
+.home-native .sponsor-subtitle {
+  font-size: 12px;
+  color: var(--home-muted);
+}
+
+.home-native .sponsor-dismiss {
+  color: var(--home-muted);
+  font-size: 14px;
+  font-weight: 400;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.home-native .sponsor-dismiss:hover {
+  color: var(--home-fg);
+  background: var(--home-hover);
+  filter: none;
 }

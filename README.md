@@ -1,9 +1,14 @@
 <div align="center">
   <img src="assets/icon.png" alt="Typing Aim Icon" width="128" height="128" />
   <h1>Typing Aim</h1>
-  <p><strong>An offline-first, indie space-defense arcade typing game built inside Visual Studio Code.</strong></p>
-  <p>Take a break from coding, defend your sector from incoming word &amp; code targets, and naturally sharpen your typing speed, accuracy, and reaction time — with zero editor interference.</p>
+  <p><strong>An offline-first 5-game typing cockpit built inside Visual Studio Code.</strong></p>
+  <p>Take a break from coding, play five typing games with real-world English &amp; code content, and sharpen your typing speed, accuracy, and reaction time — with zero editor interference.</p>
 </div>
+
+<p align="center">
+  <img src="docs/screenshots/home-dark.png" alt="Typing Aim Home Screen (Dark Theme)" width="49%" />
+  <img src="docs/screenshots/home-light.png" alt="Typing Aim Home Screen (Light Theme)" width="49%" />
+</p>
 
 ---
 
@@ -115,7 +120,7 @@ npm run package:vsix
 
 ### Installing the Local VSIX
 ```bash
-code --install-extension typing-aim-3.1.0.vsix
+code --install-extension typing-aim-3.2.0.vsix
 ```
 
 ---

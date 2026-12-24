@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.2.0] - 2026-12-24
+
+### Added
+- **Native VS Code Home Screen:** Redesigned the Home screen using VS Code theme colors and fonts with full Light and Dark theme support, a single accent color, plain labels (`Typing Aim`, `Your stats`, `Games`, `Play`, `Configure`, `Progress`, `Settings`), a single horizontal stats row, and 5 large game cards in a non-overlapping layout.
+- **Local 16:9 WebP Thumbnails (`assets/thumbnails/`):** Captured clean, HUD-free, text-free `640×360` WebP thumbnails for all 5 games (`typing-racer`, `deep-dive`, `space-survival`, `cyber-runner`, `typing-arena`), each under 20 KB, loaded locally via `asWebviewUri`.
+- Added a **Configure** button beside **Play** on each Home game card and preserved keyboard shortcuts (`1–5`, `C`, `G`, `P`, `S`, `Esc`).
+
+### Fixed
+- **Typing Racer stuck at 100% progress:** Prevented `GameStateManager.applyShieldDamage()` inside `tick()` from prematurely locking out `endRace('SHIELD_DEPLETED')`, ensuring `STATE_CHANGED` and `SESSION_ENDED` always fire and open Results.
+- **Typing Racer Quick Race timer & WPM calculation:** Passed `'ENDLESS'` to `SessionManager` for non-Time-Trial races so `elapsedSec` no longer freezes at `10s` (preventing inflated WPM/CPM values that failed `isSessionResult` validation).
+- **Typing Racer target selection:** Matched `buildTypingTargets()` to the overlay renderer's `[0, 185]m` window so invisible behind-car obstacles cannot evict visible plates, and prioritized closer visible obstacles over `drivePrompt` on first-char ties.
+- **Typing Racer 3D road flashing black rectangles:** Raised `camera.near` from `0.1` to `0.5`, separated road/decal/shadow planes with explicit `renderOrder` (`0..6`) and stepped `polygonOffset`, switched deprecated `PCFSoftShadowMap` to `PCFShadowMap`, added shadow biases on headlights/directional light, and guarded decal planes against missing textures.
+- **Deep Dive full-width canvas:** Extended ocean depth gradient, caustics, parallax trench ridges, seabed, seabed rim line, and ambient bubbles across the full viewport width on widescreen panels while keeping gameplay entities centered and unstretched.
+- **Dark `VS Code Adaptive` text contrast:** Switched `--accent-cyan` text accent from button blue (`#0078d4`, `2.87:1`) to `--vscode-textLink-foreground` (`#3794ff`) while keeping `.btn-primary` on native `--vscode-button-background`.
+
 ## [3.1.0] - 2026-12-24
 
 ### Added
